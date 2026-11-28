@@ -78,6 +78,16 @@ class NotificationWorkerStageTest {
     }
 
     @Test
+    fun stageTwoCarriesTheTelecomRegistrationOfStageOne() {
+        // stage 2 runs in another worker: the id of the Telecom call reaches it only through the input
+        val input = NotificationWorker
+            .networkStageRequest(stage1Input, true, USER_ID, STAGE1_TIME, "registration-1")
+            .workSpec.input
+
+        assertEquals("registration-1", input.getString(BundleKeys.KEY_NOTIFICATION_TELECOM_REGISTRATION_ID))
+    }
+
+    @Test
     fun stageTwoCarriesTheTagOfTheAccount() {
         val spec = NotificationWorker.networkStageRequest(stage1Input, true, USER_ID, STAGE1_TIME)
 

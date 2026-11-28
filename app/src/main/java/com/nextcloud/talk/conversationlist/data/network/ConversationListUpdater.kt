@@ -307,25 +307,6 @@ class ConversationListUpdater @Inject constructor(
     }
 
     /**
-     * Stores the last message read by all participants, which the server reports in the response to a
-     * read marker, so that the read check marks of the user's own messages are up to date without a
-     * further request.
-     *
-     * The value can be lower than the stored one: marking a chat as unread lowers it on the server.
-     * It is recorded as [FieldGroup.COMMON_READ] with the time the answer arrived, so a room list
-     * response requested before it keeps the value, and one requested after it applies unchanged.
-     */
-    suspend fun updateLastCommonRead(accountId: Long, internalConversationId: String, lastCommonRead: Int) {
-        withServerWriteLock(accountId) {
-            // the write and its mark are one step even if the caller gives up meanwhile
-            withContext(NonCancellable) {
-                conversationsDao.updateLastCommonRead(internalConversationId, lastCommonRead)
-                recordServerWrite(listOf(internalConversationId), System.nanoTime(), FieldGroup.COMMON_READ)
-            }
-        }
-    }
-
-    /**
      * Lowers only the unread count of the conversation entry to what lies above [lastReadMessage]. The stored
      * read marker stays and no pending marker is registered: the marker has not been sent, so the server
      * state remains the authority and a room list sync may restore it. Used while an own message is on
@@ -342,6 +323,25 @@ class ConversationListUpdater @Inject constructor(
         // only the count: the marker read above must not be written back over one stored while counting
         conversationsDao.updateUnreadMessages(conversation.internalId, unreadMessages)
         Log.d(TAG, "Local unread count for room ${target.roomToken}: unread=$unreadMessages (marker not sent yet)")
+    }
+
+    /**
+     * Stores the last message read by all participants, which the server reports in the response to a
+     * read marker, so that the read check marks of the user's own messages are up to date without a
+     * further request.
+     *
+     * The value can be lower than the stored one: marking a chat as unread lowers it on the server.
+     * It is recorded as [FieldGroup.COMMON_READ] with the time the answer arrived, so a room list
+     * response requested before it keeps the value, and one requested after it applies unchanged.
+     */
+    suspend fun updateLastCommonRead(accountId: Long, internalConversationId: String, lastCommonRead: Int) {
+        withServerWriteLock(accountId) {
+            // the write and its mark are one step even if the caller gives up meanwhile
+            withContext(NonCancellable) {
+                conversationsDao.updateLastCommonRead(internalConversationId, lastCommonRead)
+                recordServerWrite(listOf(internalConversationId), System.nanoTime(), FieldGroup.COMMON_READ)
+            }
+        }
     }
 
     /**
@@ -648,7 +648,7 @@ class ConversationListUpdater @Inject constructor(
      *
      * Unlike [preservePendingLocalState], this path doesn't merge against a server response, so a
      * pending read marker can't be guarded the same way — but the marker is still consulted as the
-     * unread count's baseline: a read marker registered here (e.g. from leaving the chat) may not
+     * unread count's baseline: a read marker registered here (e.g. from the open chat) may not
      * have committed its own [ConversationsDao.updateReadState] write to this row yet by the time a
      * concurrently running catch-up reads [ConversationEntity.lastReadMessage], which would
      * otherwise derive the count from a stale, not-yet-advanced marker and regress an

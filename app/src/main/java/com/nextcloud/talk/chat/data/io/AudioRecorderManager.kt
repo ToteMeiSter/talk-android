@@ -20,7 +20,6 @@ import androidx.lifecycle.MutableLiveData
 import com.nextcloud.talk.ui.MicInputCloud
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,8 +44,7 @@ class AudioRecorderManager : LifecycleAwareManager {
     val getAudioValues: LiveData<Pair<Float, Float>>
         get() = _getAudioValues
 
-    private var scope = MainScope()
-    private var loop = false
+    @Volatile
     private var audioRecorder: AudioRecord? = null
     private val bufferSize = AudioRecord.getMinBufferSize(
         SAMPLE_RATE,
@@ -62,18 +60,18 @@ class AudioRecorderManager : LifecycleAwareManager {
             initAudioRecorder(context)
         }
         Log.d(TAG, "AudioRecorder started")
-        audioRecorder!!.startRecording()
-        loop = true
-        scope = MainScope().apply {
-            launch {
-                Log.d(TAG, "MicInputObserver started")
-                micInputObserver()
-            }
+        // the observer keeps its own recorder: the field belongs to the next start after a stop
+        val recorder = audioRecorder!!
+        recorder.startRecording()
+        MainScope().launch {
+            Log.d(TAG, "MicInputObserver started")
+            micInputObserver(recorder)
         }
     }
 
     /**
-     * Stops and destroys the AudioRecorder. Updates cancelled.
+     * Ends the updates and stops the AudioRecorder. Its observer destroys the recorder shortly after, off the main
+     * thread.
      */
     fun stop() {
         if (audioRecorder == null || audioRecorder!!.state == AudioRecord.STATE_UNINITIALIZED) {
@@ -81,20 +79,24 @@ class AudioRecorderManager : LifecycleAwareManager {
             return
         }
         Log.d(TAG, "AudioRecorder stopped")
-        loop = false
-        audioRecorder!!.stop()
-        audioRecorder!!.release()
+        // the field is what ends the observer, see micInputObserver()
         audioRecorder = null
     }
 
-    private suspend fun micInputObserver() {
+    /**
+     * Reads the amplitude from [recorder] until [stop] clears it, then stops and releases it: AudioRecord.stop() is a
+     * synchronous binder call into audioserver that may not return, so it must not run on the main thread.
+     */
+    private suspend fun micInputObserver(recorder: AudioRecord) {
         withContext(Dispatchers.IO) {
+            // compared with the field, not with a flag: an observer whose recorder was replaced by a new start()
+            // ends as well
             while (true) {
-                if (!loop) {
-                    return@withContext
+                if (audioRecorder !== recorder) {
+                    break
                 }
                 val byteArr = ByteArray(bufferSize / 2)
-                audioRecorder!!.read(byteArr, 0, byteArr.size)
+                recorder.read(byteArr, 0, byteArr.size)
                 val x = abs(byteArr[0].toFloat())
                 val logX = log10(x)
                 if (x > AUDIO_MAX) {
@@ -107,6 +109,10 @@ class AudioRecorderManager : LifecycleAwareManager {
 
                 delay(AUDIO_INTERVAL)
             }
+
+            recorder.stop()
+            recorder.release()
+            Log.d(TAG, "MicInputObserver stopped")
         }
     }
 
@@ -137,7 +143,6 @@ class AudioRecorderManager : LifecycleAwareManager {
     }
 
     override fun handleOnStop() {
-        scope.cancel()
         stop()
     }
 }

@@ -86,11 +86,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val LONG_1000 = 1000L
 private const val LOAD_MORE_BUFFER_ITEMS = 5
 private const val STICKY_HEADER_HIDE_DELAY_MILLIS = 1200L
-private const val READ_MARKER_DEBOUNCE_MILLIS = 1500L
+private const val READ_MARKER_DEBOUNCE_MILLIS = 1000L
 private const val UNREAD_MARKER_LAYOUT_TIMEOUT_MS = 500L
 private const val PREVIEW_SAMPLE_CHAT_COUNT = 50
 private const val PREVIEW_UNREAD_MARKER_OFFSET = 15
@@ -117,8 +118,7 @@ data class ChatViewState(
 
 data class ChatViewCallbacks(
     val onLoadMore: ((Int, ChatViewModel.LoadMoreDirection) -> Unit?)? = null,
-    val advanceLocalLastReadMessageIfNeeded: ((Int) -> Unit?)? = null,
-    val updateRemoteLastReadMessageIfNeeded: (() -> Unit?)? = null,
+    val onNewestMessageSeen: ((Int) -> Unit)? = null,
     val onJumpToBottom: (() -> Unit)? = null,
     val onLoadQuotedMessageClick: (Int) -> Unit = {},
     val messageCallbacks: ChatMessageCallbacks = ChatMessageCallbacks()
@@ -359,13 +359,12 @@ fun ChatView(
 
     LaunchedEffect(listState, isNearNewest) {
         if (!isNearNewest) {
-            callbacks.updateRemoteLastReadMessageIfNeeded?.invoke()
             snapshotFlow { listState.isScrollInProgress }
                 .collectLatest { scrolling ->
                     if (scrolling) {
                         stickyDateHeader = true
                     } else {
-                        delay(STICKY_HEADER_HIDE_DELAY_MILLIS)
+                        delay(STICKY_HEADER_HIDE_DELAY_MILLIS.milliseconds)
                         stickyDateHeader = false
                     }
                 }
@@ -374,23 +373,14 @@ fun ChatView(
         }
     }
 
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(isAtNewest, state.chatItems) {
-        if (!isAtNewest) return@LaunchedEffect
-
-        state.chatItems
-            .firstNotNullOfOrNull { it.messageOrNull()?.id }
-            ?.let { newestId ->
-                callbacks.advanceLocalLastReadMessageIfNeeded?.invoke(newestId)
-            }
-
-        // the newest messages are on the screen: tell the server now instead of only when the chat is left.
-        // Only while resumed, so that messages synced in the background are not marked as read.
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            delay(READ_MARKER_DEBOUNCE_MILLIS)
-            callbacks.updateRemoteLastReadMessageIfNeeded?.invoke()
-        }
+    val newestReportableMessageId = remember(state.chatItems) {
+        ChatViewModel.newestReportableMessageId(state.chatItems)
     }
+    ReportNewestMessageSeen(
+        isAtNewest = isAtNewest,
+        newestReportableMessageId = newestReportableMessageId,
+        onSeen = { callbacks.onNewestMessageSeen?.invoke(it) }
+    )
 
     val stickyDateHeaderAlpha by animateFloatAsState(
         targetValue = if (stickyDateHeader && stickyDateHeaderText.isNotEmpty()) 1f else 0f,
@@ -566,6 +556,25 @@ fun ChatView(
                     tint = colorScheme.surfaceContainer.copy(alpha = 0.8f)
                 )
             }
+        }
+    }
+}
+
+/**
+ * Calls [onSeen] with [newestReportableMessageId] once it stayed on screen for [READ_MARKER_DEBOUNCE_MILLIS]
+ * while the chat is resumed. A wait that has not finished when the chat is left or scrolled away is dropped.
+ */
+@Composable
+private fun ReportNewestMessageSeen(isAtNewest: Boolean, newestReportableMessageId: Int?, onSeen: (Int) -> Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnSeen by rememberUpdatedState(onSeen)
+
+    LaunchedEffect(isAtNewest, newestReportableMessageId, lifecycleOwner) {
+        if (!isAtNewest || newestReportableMessageId == null) return@LaunchedEffect
+
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(READ_MARKER_DEBOUNCE_MILLIS.milliseconds)
+            latestOnSeen(newestReportableMessageId)
         }
     }
 }

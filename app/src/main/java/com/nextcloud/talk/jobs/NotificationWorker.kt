@@ -9,6 +9,7 @@
 package com.nextcloud.talk.jobs
 
 import android.Manifest
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
@@ -23,6 +24,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
+import android.telecom.DisconnectCause
 import android.text.TextUtils
 import android.util.Base64
 import android.widget.Toast
@@ -57,6 +59,7 @@ import com.nextcloud.talk.api.NcApi
 import com.nextcloud.talk.application.NextcloudTalkApplication
 import com.nextcloud.talk.application.NextcloudTalkApplication.Companion.sharedApplication
 import com.nextcloud.talk.arbitrarystorage.ArbitraryStorageManager
+import com.nextcloud.talk.call.TelecomManager
 import com.nextcloud.talk.callnotification.CallNotificationActivity
 import com.nextcloud.talk.chat.ChatActivity
 import com.nextcloud.talk.chat.data.network.ChatNetworkDataSource
@@ -135,10 +138,19 @@ import javax.inject.Inject
 @AutoInjector(NextcloudTalkApplication::class)
 class NotificationWorker(context: Context, workerParams: WorkerParameters) : Worker(context, workerParams) {
 
-    @Inject lateinit var logger: Logger
+    @Inject
+    lateinit var logger: Logger
 
     @Inject
     lateinit var appPreferences: AppPreferences
+
+    @Inject
+    lateinit var telecomManager: TelecomManager
+
+    // set when the ringing notification first registers the call with Telecom; a later update of the same
+    // notification must not register a second Telecom call. Stage 2 runs in another worker and gets the id
+    // through its input (see [networkStageRequest]): it ends the Telecom call by it
+    private var telecomRegistrationId: String? = null
 
     @JvmField
     @Inject
@@ -266,6 +278,7 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
         initNcApiAndCredentials()
         waitForOpenNetwork()
         subjectShown = inputData.getBoolean(BundleKeys.KEY_NOTIFICATION_SUBJECT_SHOWN, false)
+        telecomRegistrationId = inputData.getString(BundleKeys.KEY_NOTIFICATION_TELECOM_REGISTRATION_ID)
         notified = subjectShown
         if (pushMessage.type == TYPE_CHAT) {
             firstTitle = pushMessage.subject.substringBefore(LINEBREAK)
@@ -279,7 +292,13 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
     }
 
     private fun enqueueNetworkStage() {
-        val request = networkStageRequest(inputData, subjectShown, user.id, pushMessage.timestamp)
+        val request = networkStageRequest(
+            inputData,
+            subjectShown,
+            user.id,
+            pushMessage.timestamp,
+            telecomRegistrationId
+        )
         val name = networkStageName(user.id, pushMessage.notificationId, pushMessage.timestamp)
         WorkManager.getInstance(applicationContext)
             .enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, request)
@@ -445,8 +464,12 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
         // nothing is shown by stage 1 for an old push (subjectShown=false): the server decides
         val stalePush = !subjectShown
         if (!stalePush && !NotificationUtils.isNotificationVisible(context, pushMessage.timestamp.toInt())) {
-            // declined, answered, deleted or timed out before the system gave the app the network
+            // declined, answered, deleted or timed out before the system gave the app the network: the ring is
+            // over, so the Telecom call of stage 1 ends with it, unless it was answered (TelecomManager checks)
             Log.d(TAG, "Call notification is gone, not asking the server")
+            telecomRegistrationId?.let {
+                telecomManager.endUnattendedIncomingCall(it, DisconnectCause.MISSED)
+            }
             return
         }
         val userBeingCalled = runBlocking { userManager.getUserWithId(user.id!!) }
@@ -468,7 +491,7 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
                         ),
                         isUpdate = !stalePush
                     )
-                    checkIfCallIsActive(room)
+                    telecomRegistrationId?.let { registration -> checkIfCallIsActive(room!!, registration) }
                 } else {
                     // declined, answered or deleted while the server was asked: do not ring again
                     Log.d(TAG, "Call notification is gone, not showing it again")
@@ -479,6 +502,9 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
                     room?.displayName ?: pushMessage.subject,
                     requireRingingCall = !stalePush
                 )
+                telecomRegistrationId?.let {
+                    telecomManager.endUnattendedIncomingCall(it, DisconnectCause.MISSED)
+                }
                 removeNotification(pushMessage.timestamp.toInt())
             }
 
@@ -525,6 +551,7 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
             requestCode + DECLINE_CALL_REQUEST_OFFSET,
             Intent(applicationContext, DeclineCallReceiver::class.java).apply {
                 putExtra(KEY_NOTIFICATION_TIMESTAMP, pushMessage.timestamp.toInt())
+                putExtra(KEY_ROOM_TOKEN, pushMessage.id)
             },
             pendingIntentFlags
         )
@@ -609,6 +636,29 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
         }
 
         sendNotification(pushMessage.timestamp.toInt(), notification)
+
+        // Telecom answer/reject paths (headset, watch, car): register once per ringing notification; the stage 2
+        // update of the same notification and the heads-up shown during a call must not add another Telecom call
+        if (!duringCall && !isUpdate) {
+            val callNotificationId = pushMessage.timestamp.toInt()
+            telecomRegistrationId = telecomManager.addIncomingCall(
+                displayName = call.displayName.ifEmpty {
+                    applicationContext.getString(R.string.nc_app_product_name)
+                },
+                roomToken = pushMessage.id ?: "",
+                isVideo = call.isVideoCall,
+                onAnswerCall = {
+                    openCallAnsweredViaTelecom(primaryAnswerIntent, callNotificationId, pushMessage.subject)
+                },
+                onRejectCall = {
+                    try {
+                        declinePendingIntent.send()
+                    } catch (e: PendingIntent.CanceledException) {
+                        Log.e(TAG, "Decline pending intent canceled", e)
+                    }
+                }
+            )
+        }
         logFullNotificationShown()
     }
 
@@ -1535,6 +1585,59 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
 
     private fun parseThreadId(objectId: String?): Long? = objectId?.split("/")?.getOrNull(2)?.toLongOrNull()
 
+    /**
+     * Telecom answered the call, e.g. from a Bluetooth headset, car or watch. The app is usually in the background
+     * then, and Android 14+ only lets it start an activity with an explicit opt-in, and only while it is allowed to
+     * at all (e.g. while the full-screen call screen is visible). As a fallback, the ringing call notification is
+     * replaced by a silent one whose full-screen intent opens the call: Android starts it directly while the device
+     * is locked, otherwise it can be tapped. CallActivity cancels that notification once it starts, and is
+     * singleTask, so being started by both paths is fine.
+     */
+    private fun openCallAnsweredViaTelecom(answerIntent: PendingIntent, notificationId: Int, title: String?) {
+        try {
+            answerIntent.send(applicationContext, 0, null, null, null, null, backgroundActivityStartOptions())
+        } catch (e: PendingIntent.CanceledException) {
+            logger.e(TAG, "Answer pending intent canceled", e)
+        }
+
+        val notification = NotificationCompat.Builder(
+            applicationContext,
+            NotificationUtils.NotificationChannels.NOTIFICATION_CHANNEL_CALLS_V5.name
+        )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setSmallIcon(R.drawable.ic_call_black_24dp)
+            .setContentTitle(title?.let { SafeEmoji.process(it) })
+            .setContentText(applicationContext.getString(R.string.nc_call_ongoing_notification_content))
+            .setContentIntent(answerIntent)
+            .setFullScreenIntent(answerIntent, true)
+            .setSilent(true)
+            .setOngoing(true)
+            .setAutoCancel(true)
+            .build()
+        sendNotification(notificationId, notification)
+    }
+
+    private fun backgroundActivityStartOptions(): Bundle? =
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA ->
+                ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                    )
+                    .toBundle()
+
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                @Suppress("DEPRECATION")
+                ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle()
+
+            else -> null
+        }
+
     private fun sendNotification(notificationId: Int, notification: Notification) {
         logger.d(TAG, "show notification with id $notificationId")
         if (ActivityCompat.checkSelfPermission(
@@ -1560,7 +1663,16 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
         PushDiag.cancel(applicationContext, "worker-removeNotification", notificationId)
     }
 
-    private fun checkIfCallIsActive(conversation: ConversationModel) {
+    /**
+     * Polls whether the call still rings for the user, and withdraws it once the caller hung up, the user joined on
+     * another device or the ring timed out.
+     *
+     * The call waits for the user while its notification is shown or Telecom still has it unattended
+     * ([TelecomManager.isWaitingForUser]). The latter also covers a missing notification (no notification permission)
+     * and a call answered via Telecom whose call screen was never opened.
+     */
+    @Suppress("LongMethod")
+    private fun checkIfCallIsActive(conversation: ConversationModel, telecomRegistrationId: String) {
         Log.d(TAG, "checkIfCallIsActive")
         var hasParticipantsInCall = true
         var inCallOnDifferentDevice = false
@@ -1570,7 +1682,28 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
             intArrayOf(ApiUtils.API_V4, 1)
         )
 
-        var isCallNotificationVisible = true
+        val notificationId = pushMessage.timestamp.toInt()
+        val isWaitingForUser = {
+            NotificationUtils.isNotificationVisible(context, notificationId) ||
+                telecomManager.isWaitingForUser(telecomRegistrationId)
+        }
+        var isCallWaitingForUser = true
+        var isWithdrawn = false
+
+        // TelecomManager applies the withdrawal on the main thread, so its state may still lag behind here
+        fun withdrawCall(disconnectCause: Int, reportMissed: Boolean) {
+            if (isWithdrawn) {
+                return
+            }
+            isWithdrawn = true
+            isCallWaitingForUser = false
+            // the user picked up via Telecom, so the call was not missed
+            if (reportMissed && !telecomManager.isAnsweredNotTakenOver(telecomRegistrationId)) {
+                showMissedCallNotification(conversation.displayName)
+            }
+            telecomManager.endUnattendedIncomingCall(telecomRegistrationId, disconnectCause)
+            removeNotification(notificationId)
+        }
 
         // the poll window counts from the push, as the timeout of the notification does
         fun pollElapsed() = ringAgeMs()
@@ -1587,11 +1720,9 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
             .compose(
                 CallPushRetryPolicy.pollTransformer(
                     elapsedMs = { pollElapsed() },
-                    isCallVisible = {
-                        NotificationUtils.isNotificationVisible(context, pushMessage.timestamp.toInt())
-                    },
+                    isCallVisible = { isWaitingForUser() },
                     shouldKeepPolling = {
-                        isCallNotificationVisible && hasParticipantsInCall && !inCallOnDifferentDevice
+                        isCallWaitingForUser && hasParticipantsInCall && !inCallOnDifferentDevice
                     },
                     scheduler = Schedulers.computation(),
                     onRetry = { Log.w(TAG, "getPeersForCall failed, retrying", it) }
@@ -1616,19 +1747,17 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
                     }
                     if (inCallOnDifferentDevice) {
                         Log.d(TAG, "inCallOnDifferentDevice is true")
-                        removeNotification(pushMessage.timestamp.toInt())
+                        withdrawCall(DisconnectCause.REMOTE, reportMissed = false)
                     }
 
                     if (!hasParticipantsInCall) {
-                        showMissedCallNotification(conversation.displayName)
                         Log.d(TAG, "no participants in call")
-                        removeNotification(pushMessage.timestamp.toInt())
+                        withdrawCall(DisconnectCause.MISSED, reportMissed = true)
                     }
 
-                    isCallNotificationVisible = NotificationUtils.isNotificationVisible(
-                        context,
-                        pushMessage.timestamp.toInt()
-                    )
+                    if (!isWithdrawn) {
+                        isCallWaitingForUser = isWaitingForUser()
+                    }
                 }
 
                 override fun onError(e: Throwable) {
@@ -1636,21 +1765,20 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
                     val outcome = CallPushRetryPolicy.pollFailureOutcome(e, pollElapsed())
                     // only a call that rang for the whole window without being confirmed over counts as missed;
                     // a permanent error says nothing about the call, so it only stops the ringing
-                    if (outcome == CallPushRetryPolicy.PollFailureOutcome.WINDOW_EXHAUSTED &&
-                        isCallNotificationVisible
-                    ) {
+                    if (outcome == CallPushRetryPolicy.PollFailureOutcome.WINDOW_EXHAUSTED && isWaitingForUser()) {
                         showMissedCallNotification(conversation.displayName)
                     }
-                    removeNotification(pushMessage.timestamp.toInt())
+                    telecomManager.endUnattendedIncomingCall(telecomRegistrationId, DisconnectCause.MISSED)
+                    removeNotification(notificationId)
                 }
 
                 override fun onComplete() {
-                    if (isCallNotificationVisible) {
+                    if (isWaitingForUser()) {
                         // this state can be reached when call timeout is reached.
                         showMissedCallNotification(conversation.displayName)
                     }
-
-                    removeNotification(pushMessage.timestamp.toInt())
+                    telecomManager.endUnattendedIncomingCall(telecomRegistrationId, DisconnectCause.MISSED)
+                    removeNotification(notificationId)
                 }
             })
     }
@@ -1749,14 +1877,17 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
 
         /**
          * Stage 2 of a push: the same worker, started when the system lets the app use the network. It gets the
-         * encrypted input of stage 1 again (decrypted text is never written to the work database) and whether stage 1
-         * showed the subject.
+         * encrypted input of stage 1 again (decrypted text is never written to the work database), whether stage 1
+         * showed the subject, and the id of the Telecom registration of a call stage 1 rang
+         * ([TelecomManager.addIncomingCall]): stage 2 runs in another worker, so the id reaches it only this way.
+         * Without an id (no call rang) the key is left out.
          */
         fun networkStageRequest(
             stage1Input: Data,
             subjectShown: Boolean,
             userId: Long?,
-            stage1Time: Long
+            stage1Time: Long,
+            telecomRegistrationId: String? = null
         ): OneTimeWorkRequest =
             OneTimeWorkRequest.Builder(NotificationWorker::class.java)
                 .setInputData(
@@ -1765,6 +1896,12 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
                         .putBoolean(BundleKeys.KEY_NOTIFICATION_NETWORK_STAGE, true)
                         .putBoolean(BundleKeys.KEY_NOTIFICATION_SUBJECT_SHOWN, subjectShown)
                         .putLong(BundleKeys.KEY_NOTIFICATION_STAGE1_TIME, stage1Time)
+                        .apply {
+                            // WorkManager keeps a key it got with null: leave the id out when no call rang
+                            if (telecomRegistrationId != null) {
+                                putString(BundleKeys.KEY_NOTIFICATION_TELECOM_REGISTRATION_ID, telecomRegistrationId)
+                            }
+                        }
                         .build()
                 )
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
