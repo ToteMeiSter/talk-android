@@ -45,7 +45,9 @@ class BlockedStopAudioRecord {
 
     // The names of the two shadows marked below are the names of the native methods of AudioRecord: a shadow is
     // found by its name.
-    @Suppress("FunctionNaming")
+    // FunctionName is ktlint's id of the same rule: the names below are the AudioRecord native methods
+    // a Robolectric shadow is found by, renaming them is impossible
+    @Suppress("FunctionNaming", "FunctionName")
     @Implementation
     protected fun native_read_in_byte_array(
         audioData: ByteArray,
@@ -63,7 +65,9 @@ class BlockedStopAudioRecord {
 
         // Robolectric's own shadow is replaced, so its buffer size is computed here as it does it: a quarter of a
         // second
-        @Suppress("FunctionNaming")
+        // FunctionName is ktlint's id of the same rule: the names below are the AudioRecord native methods
+        // a Robolectric shadow is found by, renaming them is impossible
+        @Suppress("FunctionNaming", "FunctionName")
         @Implementation
         @JvmStatic
         protected fun native_get_min_buff_size(sampleRateInHz: Int, channelCount: Int, audioFormat: Int): Int {

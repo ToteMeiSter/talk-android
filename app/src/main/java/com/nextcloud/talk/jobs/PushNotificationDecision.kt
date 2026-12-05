@@ -117,6 +117,12 @@ object PushNotificationDecision {
         }
 
     /**
+     * The server answered without its notification: the push data itself shows the message, unless stage 1
+     * already wrote a notification for this push — that one must not sound a second time.
+     */
+    fun showPushDataFallback(alreadyNotified: Boolean): Boolean = !alreadyNotified
+
+    /**
      * GreedyScheduler starts stage 2 in the process at once, because its network callback does not report that the
      * system closed the network of the app (Huawei, screen off: BLOCKED). The expedited job that JobScheduler holds
      * for the same work gets the network, but WorkManager cancels it as soon as the run in the process ends. So a run

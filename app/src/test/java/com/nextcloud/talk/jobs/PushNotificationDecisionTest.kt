@@ -132,6 +132,12 @@ class PushNotificationDecisionTest {
     }
 
     @Test
+    fun serverAnswerWithoutNotificationShowsFromThePushOnlyWhenNothingIsShownYet() {
+        assertTrue(PushNotificationDecision.showPushDataFallback(alreadyNotified = false))
+        assertFalse(PushNotificationDecision.showPushDataFallback(alreadyNotified = true))
+    }
+
+    @Test
     fun serverNotificationThatIsAlreadyShownIsWrittenAgainWithoutSound() {
         assertEquals(Alert.SILENT, PushNotificationDecision.decideNonChat(619L, 619L))
         assertEquals(Alert.ALERT, PushNotificationDecision.decideNonChat(618L, 619L))
