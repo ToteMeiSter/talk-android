@@ -532,23 +532,32 @@ class ChatActivity :
                 return
             }
 
+            val inputFragment = supportFragmentManager.findFragmentById(R.id.fragment_container_activity_chat)
+            if ((inputFragment as? MessageInputFragment)?.consumeBack() == true) {
+                return
+            }
+
             if (chatViewModel.chatMode.value == ChatViewModel.ChatMode.SEARCH_MODE) {
                 chatViewModel.exitSearchMode()
                 chatToolbarState = chatToolbarState.copy(isSearchMode = false, searchQuery = "")
                 return
             }
 
-            if (!openedViaNotification && isChatThread()) {
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
-            } else if (isEmbeddedNextToConversationList()) {
-                finish()
-            } else {
-                startActivity(
-                    ConversationsListActivity.createInPlaceAccountSwitchIntent(this@ChatActivity, conversationUserId)
-                )
-                finish()
-            }
+            navigateUp()
+        }
+    }
+
+    private fun navigateUp() {
+        if (!openedViaNotification && isChatThread()) {
+            onBackPressedCallback.isEnabled = false
+            onBackPressedDispatcher.onBackPressed()
+        } else if (isEmbeddedNextToConversationList()) {
+            finish()
+        } else {
+            startActivity(
+                ConversationsListActivity.createInPlaceAccountSwitchIntent(this, conversationUserId)
+            )
+            finish()
         }
     }
 
@@ -2463,7 +2472,7 @@ class ChatActivity :
                             onSelectionForward = { forwardSelectedMessages() },
                             onSelectionCopy = { copySelectedMessages() },
                             onSelectionDelete = { deleteSelectedMessages() },
-                            onNavigateUp = { onBackPressedDispatcher.onBackPressed() },
+                            onNavigateUp = { navigateUp() },
                             onTitleClick = { showConversationInfoScreen() },
                             onVoiceCall = { startACall(true, false) },
                             onSilentVoiceCall = { startACall(true, true) },

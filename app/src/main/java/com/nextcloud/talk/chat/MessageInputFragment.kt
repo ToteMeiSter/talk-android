@@ -126,7 +126,6 @@ class MessageInputFragment : Fragment() {
     private var typedWhileTypingTimerIsRunning: Boolean = false
     private var typingTimer: CountDownTimer? = null
     private lateinit var chatActivity: ChatActivity
-    private var restoreKeyboardOnEmojiDismiss = false
     private var mentionAutocomplete: Autocomplete<*>? = null
     private var xcounter = 0f
     private var ycounter = 0f
@@ -169,7 +168,6 @@ class MessageInputFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        restoreKeyboardOnEmojiDismiss = false
         cancelPendingRecordStart()
         recordHintPopup?.dismiss()
         recordHintPopup = null
@@ -907,8 +905,7 @@ class MessageInputFragment : Fragment() {
 
     private fun showRecordAudioUi(show: Boolean) {
         if (show) {
-            restoreKeyboardOnEmojiDismiss = false
-            binding.emojiPicker.isVisible = false
+            setEmojiPickerVisible(false)
             val animation: Animation = AlphaAnimation(FULLY_OPAQUE, FULLY_TRANSPARENT)
             animation.duration = ANIMATION_DURATION
             animation.interpolator = LinearInterpolator()
@@ -983,20 +980,36 @@ class MessageInputFragment : Fragment() {
         binding.fragmentMessageInputView.smileyButton.setOnClickListener {
             if (emojiPicker.isVisible) {
                 showKeyboard()
-                emojiPicker.isVisible = false
+                setEmojiPickerVisible(false)
             } else {
                 hideKeyboard()
-                emojiPicker.isVisible = true
+                setEmojiPickerVisible(true)
             }
-            updateSmileyButtonIcon()
         }
 
         inputEditText.setOnClickListener {
             if (emojiPicker.isVisible) {
-                emojiPicker.isVisible = false
-                updateSmileyButtonIcon()
+                setEmojiPickerVisible(false)
             }
         }
+    }
+
+    /**
+     * Hides the emoji picker if it is shown on screen.
+     *
+     * @return true if the picker was hidden
+     */
+    fun consumeBack(): Boolean {
+        if (view == null || !binding.emojiPicker.isShown) {
+            return false
+        }
+        setEmojiPickerVisible(false)
+        return true
+    }
+
+    private fun setEmojiPickerVisible(visible: Boolean) {
+        binding.emojiPicker.isVisible = visible
+        updateSmileyButtonIcon()
     }
 
     private class MessageInputRecentEmojiProvider(context: Context) : RecentEmojiProvider {
