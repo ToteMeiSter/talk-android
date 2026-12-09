@@ -132,18 +132,15 @@ class TelecomManager @Inject constructor(private val context: Context, private v
      * withdraw the call if the user doesn't take it up (see [endUnattendedIncomingCall]). The id never becomes current
      * when the registration is ignored, e.g. because another call is registered.
      *
-     * [userId] and [notificationId] are the account and the server notification id (`nid`) of the call push: a
-     * delete push names the call by them, not by the registration id (see [endUnattendedCallForNotification]).
+     * [pushIdentity] is the account and the server notification id (`nid`) of the call push: a delete push names
+     * the call by them, not by the registration id (see [endUnattendedCallForNotification]).
      */
-    @Suppress("LongParameterList")
     fun addIncomingCall(
         displayName: String,
         roomToken: String,
         isVideo: Boolean,
-        userId: Long? = null,
-        notificationId: Long? = null,
-        onAnswerCall: () -> Unit,
-        onRejectCall: () -> Unit
+        actions: IncomingCallActions,
+        pushIdentity: CallPushIdentity? = null
     ): String {
         val registrationId = UUID.randomUUID().toString()
         runOnMainThread {
@@ -152,10 +149,9 @@ class TelecomManager @Inject constructor(private val context: Context, private v
                 displayName,
                 roomToken,
                 isVideo,
-                onRejectCall,
-                onAnswerCall,
-                userId,
-                notificationId
+                actions.onRejectCall,
+                actions.onAnswerCall,
+                pushIdentity
             )
         }
         return registrationId
@@ -183,8 +179,7 @@ class TelecomManager @Inject constructor(private val context: Context, private v
         isVideo: Boolean,
         onDisconnect: (() -> Unit)?,
         onAnswer: (() -> Unit)? = null,
-        userId: Long? = null,
-        notificationId: Long? = null
+        pushIdentity: CallPushIdentity? = null
     ) {
         val isIncoming = onAnswer != null
         val direction =
@@ -203,8 +198,8 @@ class TelecomManager @Inject constructor(private val context: Context, private v
 
         currentRegistrationId = registrationId
         currentRoomToken = roomToken
-        currentUserId = userId
-        currentNotificationId = notificationId
+        currentUserId = pushIdentity?.userId
+        currentNotificationId = pushIdentity?.notificationId
         isPendingSetActive = false
         currentDisconnectHandler = onDisconnect
         isIncomingCall = isIncoming
@@ -582,3 +577,15 @@ data class TelecomAudioRoute(
     val currentEndpoint: CallEndpointCompat?,
     val availableEndpoints: List<CallEndpointCompat>
 )
+
+/**
+ * The account and the server notification id (`nid`) of the call push that rang. A server delete push names the
+ * call by them, not by the Telecom registration id (see [TelecomManager.endUnattendedCallForNotification]).
+ */
+data class CallPushIdentity(val userId: Long, val notificationId: Long?)
+
+/**
+ * The answer and decline callbacks of an incoming call (see [TelecomManager.addIncomingCall]): they fire when the
+ * call is answered or declined outside the app screen, e.g. from a headset, a watch or the car.
+ */
+data class IncomingCallActions(val onAnswerCall: () -> Unit, val onRejectCall: () -> Unit)

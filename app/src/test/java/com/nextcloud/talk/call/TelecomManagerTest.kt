@@ -106,8 +106,7 @@ class TelecomManagerTest {
             displayName = "Test User",
             roomToken = "token123",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
     }
 
@@ -153,8 +152,7 @@ class TelecomManagerTest {
             displayName = "User 2",
             roomToken = "roomB",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         assertTrue(telecomManager.hasActiveCall("roomA"))
@@ -202,8 +200,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         assertTrue(telecomManager.hasActiveCall("roomA"))
@@ -221,8 +218,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = { initialCallbackFired = true }
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = { initialCallbackFired = true })
         )
 
         // CallActivity adopts the incoming call and passes its own disconnect handler
@@ -244,8 +240,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         assertTrue(telecomManager.hasActiveCall("roomA"))
@@ -259,8 +254,7 @@ class TelecomManagerTest {
             displayName = "User 2",
             roomToken = "roomB",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         assertTrue(telecomManager.hasActiveCall("roomB"))
@@ -294,8 +288,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         assertTrue(telecomManager.hasActiveCall("roomA"))
@@ -312,8 +305,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         assertTrue(telecomManager.hasActiveCall("roomA"))
@@ -333,8 +325,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         telecomManager.endRingingCall("roomA")
@@ -347,8 +338,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
         telecomManager.setCallActive("roomA")
 
@@ -374,8 +364,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         telecomManager.endRingingCall("roomB")
@@ -394,8 +383,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
         assertFalse(telecomManager.hasActiveCall("roomA"))
 
@@ -419,8 +407,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         telecomManager.markIncomingCallAnswered("roomA")
@@ -436,8 +423,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
         telecomManager.markIncomingCallAnswered("roomB")
         telecomManager.endRingingCall("roomA")
@@ -457,8 +443,7 @@ class TelecomManagerTest {
                 displayName = "User 1",
                 roomToken = "roomA",
                 isVideo = false,
-                onAnswerCall = {},
-                onRejectCall = {}
+                actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
             )
         }
         worker.start()
@@ -476,8 +461,7 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = roomToken,
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
     private companion object {
@@ -582,10 +566,8 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            userId = USER_ID,
-            notificationId = NOTIFICATION_ID,
-            onAnswerCall = {},
-            onRejectCall = {}
+            pushIdentity = CallPushIdentity(USER_ID, NOTIFICATION_ID),
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
         assertTrue(telecomManager.hasActiveCall("roomA"))
 
@@ -600,10 +582,8 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            userId = USER_ID,
-            notificationId = NOTIFICATION_ID,
-            onAnswerCall = {},
-            onRejectCall = {}
+            pushIdentity = CallPushIdentity(USER_ID, NOTIFICATION_ID),
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         telecomManager.endUnattendedCallForNotification(USER_ID, NOTIFICATION_ID + 1, DisconnectCause.MISSED)
@@ -622,10 +602,8 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            userId = USER_ID,
-            notificationId = NOTIFICATION_ID,
-            onAnswerCall = {},
-            onRejectCall = {}
+            pushIdentity = CallPushIdentity(USER_ID, NOTIFICATION_ID),
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
         telecomManager.markIncomingCallAnswered("roomA")
 
@@ -640,10 +618,8 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            userId = USER_ID,
-            notificationId = NOTIFICATION_ID,
-            onAnswerCall = {},
-            onRejectCall = {}
+            pushIdentity = CallPushIdentity(USER_ID, NOTIFICATION_ID),
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         telecomManager.endUnattendedCallForAccount(USER_ID + 1)
@@ -659,10 +635,8 @@ class TelecomManagerTest {
             displayName = "User 1",
             roomToken = "roomA",
             isVideo = false,
-            userId = USER_ID,
-            notificationId = NOTIFICATION_ID,
-            onAnswerCall = {},
-            onRejectCall = {}
+            pushIdentity = CallPushIdentity(USER_ID, NOTIFICATION_ID),
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
         telecomManager.endUnattendedCallForNotification(USER_ID, NOTIFICATION_ID, DisconnectCause.MISSED)
 
@@ -670,10 +644,8 @@ class TelecomManagerTest {
             displayName = "User 2",
             roomToken = "roomB",
             isVideo = false,
-            userId = USER_ID,
-            notificationId = NOTIFICATION_ID + 1,
-            onAnswerCall = {},
-            onRejectCall = {}
+            pushIdentity = CallPushIdentity(USER_ID, NOTIFICATION_ID + 1),
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
         assertTrue(telecomManager.hasActiveCall("roomB"))
         telecomManager.endUnattendedCallForNotification(USER_ID, NOTIFICATION_ID + 1, DisconnectCause.MISSED)

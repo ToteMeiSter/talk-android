@@ -85,8 +85,7 @@ class DeclineDuringCallTest {
             displayName = "Y",
             roomToken = ROOM_Y,
             isVideo = false,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
         telecomManager.setCallActive(ROOM_Y)
         assertTrue(telecomManager.hasActiveCall(ROOM_Y))
@@ -106,8 +105,7 @@ class DeclineDuringCallTest {
             displayName = "X",
             roomToken = ROOM_X,
             isVideo = true,
-            onAnswerCall = {},
-            onRejectCall = {}
+            actions = IncomingCallActions(onAnswerCall = {}, onRejectCall = {})
         )
 
         assertTrue(telecomManager.hasActiveCall(ROOM_Y))

@@ -59,6 +59,8 @@ import com.nextcloud.talk.api.NcApi
 import com.nextcloud.talk.application.NextcloudTalkApplication
 import com.nextcloud.talk.application.NextcloudTalkApplication.Companion.sharedApplication
 import com.nextcloud.talk.arbitrarystorage.ArbitraryStorageManager
+import com.nextcloud.talk.call.CallPushIdentity
+import com.nextcloud.talk.call.IncomingCallActions
 import com.nextcloud.talk.call.TelecomManager
 import com.nextcloud.talk.callnotification.CallNotificationActivity
 import com.nextcloud.talk.chat.ChatActivity
@@ -663,18 +665,19 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
                 },
                 roomToken = pushMessage.id ?: "",
                 isVideo = call.isVideoCall,
-                userId = user.id!!,
-                notificationId = pushMessage.notificationId,
-                onAnswerCall = {
-                    openCallAnsweredViaTelecom(primaryAnswerIntent, callNotificationId, pushMessage.subject)
-                },
-                onRejectCall = {
-                    try {
-                        declinePendingIntent.send()
-                    } catch (e: PendingIntent.CanceledException) {
-                        Log.e(TAG, "Decline pending intent canceled", e)
+                actions = IncomingCallActions(
+                    onAnswerCall = {
+                        openCallAnsweredViaTelecom(primaryAnswerIntent, callNotificationId, pushMessage.subject)
+                    },
+                    onRejectCall = {
+                        try {
+                            declinePendingIntent.send()
+                        } catch (e: PendingIntent.CanceledException) {
+                            Log.e(TAG, "Decline pending intent canceled", e)
+                        }
                     }
-                }
+                ),
+                pushIdentity = CallPushIdentity(user.id!!, pushMessage.notificationId)
             )
         }
         logFullNotificationShown()
