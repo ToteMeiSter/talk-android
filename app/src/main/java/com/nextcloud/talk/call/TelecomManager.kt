@@ -67,6 +67,11 @@ class TelecomManager @Inject constructor(private val context: Context, private v
 
     @Volatile private var currentRegistrationId: String? = null
 
+    // the account and the server notification id of the call push that rang (see [endUnattendedCallForNotification])
+    @Volatile private var currentUserId: Long? = null
+
+    @Volatile private var currentNotificationId: Long? = null
+
     @Volatile private var isPendingSetActive: Boolean = false
 
     @Volatile private var currentDisconnectHandler: (() -> Unit)? = null
@@ -126,17 +131,32 @@ class TelecomManager @Inject constructor(private val context: Context, private v
      * Registers an incoming call, see [startCall]. Returns the id of the registration, with which the caller can
      * withdraw the call if the user doesn't take it up (see [endUnattendedIncomingCall]). The id never becomes current
      * when the registration is ignored, e.g. because another call is registered.
+     *
+     * [userId] and [notificationId] are the account and the server notification id (`nid`) of the call push: a
+     * delete push names the call by them, not by the registration id (see [endUnattendedCallForNotification]).
      */
+    @Suppress("LongParameterList")
     fun addIncomingCall(
         displayName: String,
         roomToken: String,
         isVideo: Boolean,
+        userId: Long? = null,
+        notificationId: Long? = null,
         onAnswerCall: () -> Unit,
         onRejectCall: () -> Unit
     ): String {
         val registrationId = UUID.randomUUID().toString()
         runOnMainThread {
-            startCall(registrationId, displayName, roomToken, isVideo, onRejectCall, onAnswerCall)
+            startCall(
+                registrationId,
+                displayName,
+                roomToken,
+                isVideo,
+                onRejectCall,
+                onAnswerCall,
+                userId,
+                notificationId
+            )
         }
         return registrationId
     }
@@ -162,7 +182,9 @@ class TelecomManager @Inject constructor(private val context: Context, private v
         roomToken: String,
         isVideo: Boolean,
         onDisconnect: (() -> Unit)?,
-        onAnswer: (() -> Unit)? = null
+        onAnswer: (() -> Unit)? = null,
+        userId: Long? = null,
+        notificationId: Long? = null
     ) {
         val isIncoming = onAnswer != null
         val direction =
@@ -181,6 +203,8 @@ class TelecomManager @Inject constructor(private val context: Context, private v
 
         currentRegistrationId = registrationId
         currentRoomToken = roomToken
+        currentUserId = userId
+        currentNotificationId = notificationId
         isPendingSetActive = false
         currentDisconnectHandler = onDisconnect
         isIncomingCall = isIncoming
@@ -315,6 +339,34 @@ class TelecomManager @Inject constructor(private val context: Context, private v
             disconnectCurrentCall(cause)
         }
 
+    /**
+     * Ends the unattended incoming call that was registered for the notification [notificationId] of account
+     * [userId] (see [endUnattendedIncomingCall]); a call that is ringing no longer or was answered is left alone.
+     *
+     * A server delete push names a call notification by its server id (`nid`), not by the Telecom registration:
+     * the registration id of the call reached only stage 2 of the call push, and the delete push cancels that
+     * stage 2 before it ever runs, so nobody ends the call. It would then keep ringing in Telecom until the
+     * process dies, and as a ghost call it makes [startCall] ignore every later call, incoming and outgoing.
+     */
+    fun endUnattendedCallForNotification(userId: Long, notificationId: Long?, disconnectCause: Int) =
+        runOnMainThread {
+            if (notificationId == null || currentUserId != userId || currentNotificationId != notificationId) {
+                return@runOnMainThread
+            }
+            currentRegistrationId?.let { endUnattendedIncomingCall(it, disconnectCause) }
+        }
+
+    /**
+     * Ends the unattended incoming call of account [userId]: a delete-all push removes every notification of the
+     * account, also the ringing call notification (see [endUnattendedIncomingCall]).
+     */
+    fun endUnattendedCallForAccount(userId: Long) =
+        runOnMainThread {
+            if (currentUserId == userId) {
+                currentRegistrationId?.let { endUnattendedIncomingCall(it, DisconnectCause.MISSED) }
+            }
+        }
+
     private fun causeName(cause: Int): String =
         when (cause) {
             DisconnectCause.MISSED -> "MISSED"
@@ -424,6 +476,8 @@ class TelecomManager @Inject constructor(private val context: Context, private v
             currentCallControlScope = null
             currentRoomToken = null
             currentRegistrationId = null
+            currentUserId = null
+            currentNotificationId = null
             currentDisconnectHandler = null
             isPendingSetActive = false
             isIncomingCall = false

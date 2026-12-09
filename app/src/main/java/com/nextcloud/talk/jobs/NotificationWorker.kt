@@ -231,14 +231,26 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
      */
     private fun runLocalStage() {
         if (pushMessage.delete) {
+            // the ring is over: the Telecom call of stage 1 must not outlive its canceled stage 2 (ghost call)
+            telecomManager.endUnattendedCallForNotification(
+                user.id!!,
+                pushMessage.notificationId,
+                DisconnectCause.MISSED
+            )
             cancelNotification(context, user, pushMessage.notificationId)
             cancelNetworkStage(pushMessage.notificationId)
         } else if (pushMessage.deleteAll) {
+            telecomManager.endUnattendedCallForAccount(user.id!!)
             cancelAllNotificationsForAccount(context, user)
             WorkManager.getInstance(applicationContext).cancelAllWorkByTag(networkStageTag(user.id))
             PushDiag.i("stage 2 cancelled for the account: tag=${networkStageTag(user.id)}")
         } else if (pushMessage.deleteMultiple) {
             for (notificationId in pushMessage.notificationIds!!) {
+                telecomManager.endUnattendedCallForNotification(
+                    user.id!!,
+                    notificationId,
+                    DisconnectCause.MISSED
+                )
                 cancelNotification(context, user, notificationId)
                 cancelNetworkStage(notificationId)
             }
@@ -495,8 +507,10 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
                     )
                     telecomRegistrationId?.let { registration -> checkIfCallIsActive(room!!, registration) }
                 } else {
-                    // declined, answered or deleted while the server was asked: do not ring again
+                    // declined, answered or deleted while the server was asked: do not ring again, and do not
+                    // leave the Telecom call of stage 1 ringing as a ghost (e.g. the ring timed out meanwhile)
                     Log.d(TAG, "Call notification is gone, not showing it again")
+                    telecomRegistrationId?.let { telecomManager.endUnattendedIncomingCall(it, DisconnectCause.MISSED) }
                 }
 
             CallPushPayload.CallState.MISSED -> {
@@ -649,6 +663,8 @@ class NotificationWorker(context: Context, workerParams: WorkerParameters) : Wor
                 },
                 roomToken = pushMessage.id ?: "",
                 isVideo = call.isVideoCall,
+                userId = user.id!!,
+                notificationId = pushMessage.notificationId,
                 onAnswerCall = {
                     openCallAnsweredViaTelecom(primaryAnswerIntent, callNotificationId, pushMessage.subject)
                 },

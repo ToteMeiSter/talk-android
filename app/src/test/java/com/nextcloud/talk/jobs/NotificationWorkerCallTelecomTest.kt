@@ -247,6 +247,137 @@ class NotificationWorkerCallTelecomTest {
     }
 
     @Test
+    fun `a delete push ends the Telecom call of stage one without the network`() {
+        ringFromPush()
+
+        assertTrue("the delete push succeeded", worker(deletePushInput()).doWork() is ListenableWorker.Result.Success)
+
+        awaitOnMainThread { !telecomManager.hasActiveCall(ROOM_TOKEN) }
+        assertCallEndedWith(DisconnectCause.MISSED)
+        assertEquals("the call was ended by stage 1, the server was not asked", 0, server.requestCount)
+    }
+
+    @Test
+    fun `a delete push after the ring timed out still ends the Telecom call`() {
+        ringFromPush()
+        // the notification is gone after the ring timeout: the registration id cannot be read from it any more
+        dismissNotification()
+
+        assertTrue("the delete push succeeded", worker(deletePushInput()).doWork() is ListenableWorker.Result.Success)
+
+        awaitOnMainThread { !telecomManager.hasActiveCall(ROOM_TOKEN) }
+        assertCallEndedWith(DisconnectCause.MISSED)
+        assertEquals("the server was not asked", 0, server.requestCount)
+    }
+
+    @Test
+    fun `after a delete push the next call registers with Telecom again`() {
+        ringFromPush()
+        assertTrue(worker(deletePushInput()).doWork() is ListenableWorker.Result.Success)
+        awaitOnMainThread { !telecomManager.hasActiveCall(ROOM_TOKEN) }
+        disconnectCauses.clear()
+
+        // a new call of another room: its stage 1 must reach Telecom, not sink into the ghost of the first call
+        aMomentPasses()
+        val nextStageTwoInput = ringFromPush(NEXT_ROOM_TOKEN)
+
+        assertTrue("the next call rings in Telecom", telecomManager.hasActiveCall(NEXT_ROOM_TOKEN))
+
+        // and its own stage 2 ends its own Telecom call, not the ghost of the first one
+        room = serverRoom(hasCall = false)
+        runStageTwo(nextStageTwoInput)
+        assertCallEndedWith(DisconnectCause.MISSED, roomToken = NEXT_ROOM_TOKEN)
+    }
+
+    @Test
+    fun `a delete-all push ends the Telecom call of stage one`() {
+        ringFromPush()
+
+        assertTrue(
+            "the delete-all push succeeded",
+            worker(deleteAllPushInput()).doWork() is ListenableWorker.Result.Success
+        )
+
+        awaitOnMainThread { !telecomManager.hasActiveCall(ROOM_TOKEN) }
+        assertCallEndedWith(DisconnectCause.MISSED)
+    }
+
+    @Test
+    fun `a delete-multiple push ends the Telecom call of stage one`() {
+        ringFromPush()
+
+        assertTrue(
+            "the delete-multiple push succeeded",
+            worker(deleteMultiplePushInput()).doWork() is ListenableWorker.Result.Success
+        )
+
+        awaitOnMainThread { !telecomManager.hasActiveCall(ROOM_TOKEN) }
+        assertCallEndedWith(DisconnectCause.MISSED)
+    }
+
+    @Test
+    fun `a delete push leaves an answered call alone`() {
+        ringFromPush()
+        // answered on this device: the delete push of the ended ring must not kill the picked-up call
+        telecomManager.markIncomingCallAnswered(ROOM_TOKEN)
+
+        assertTrue(worker(deletePushInput()).doWork() is ListenableWorker.Result.Success)
+
+        awaitOnMainThread { telecomManager.hasActiveCall(ROOM_TOKEN) }
+        assertTrue("an answered call is not ended by a delete push", telecomManager.hasActiveCall(ROOM_TOKEN))
+        assertTrue("Telecom was told nothing", disconnectCauses.isEmpty())
+    }
+
+    @Test
+    fun `a delete push and a late stage two end the Telecom call once`() {
+        val stageTwoInput = ringFromPush()
+
+        assertTrue(worker(deletePushInput()).doWork() is ListenableWorker.Result.Success)
+        runStageTwo(stageTwoInput)
+
+        awaitOnMainThread { !telecomManager.hasActiveCall(ROOM_TOKEN) }
+        assertEquals("one disconnect, no duplicate", listOf(DisconnectCause.MISSED), disconnectCauses)
+        assertEquals("the server was not asked", 0, server.requestCount)
+    }
+
+    @Test
+    fun `a delete push that ran before stage one still lets stage two end the call`() {
+        // the push of the delete overtook the push of the call: nothing to end yet, and stage 2 was enqueued
+        // after the delete had canceled stage 2 by name, so the ready branch of stage 2 remains
+        pushCount++ // the nid of the call push the delete overtook
+        assertTrue(worker(deletePushInput()).doWork() is ListenableWorker.Result.Success)
+        val stageTwoInput = ringFromPush()
+
+        room = serverRoom(hasCall = false)
+        runStageTwo(stageTwoInput)
+
+        assertCallEndedWith(DisconnectCause.MISSED)
+    }
+
+    @Test
+    fun `a redelivered call push adds no second Telecom call`() {
+        ringFromPush()
+        val nid = FIRST_PUSH_NOTIFICATION_ID + pushCount
+        aMomentPasses()
+
+        // the same push delivered again: stage 1 rings from it once more, Telecom must keep one call
+        val redelivered = Data.Builder()
+            .putLong(BundleKeys.KEY_NOTIFICATION_USER_ID, USER_ID)
+            .putString(BundleKeys.KEY_NOTIFICATION_CLEARTEXT_SUBJECT, callPushSubject(ROOM_TOKEN, nid))
+            .build()
+        assertTrue("the redelivered push succeeded", worker(redelivered).doWork() is ListenableWorker.Result.Success)
+
+        awaitOnMainThread { telecomManager.hasActiveCall(ROOM_TOKEN) }
+        assertTrue("one Telecom call, no second registration", telecomManager.hasActiveCall(ROOM_TOKEN))
+        assertTrue("Telecom was told nothing", disconnectCauses.isEmpty())
+        assertEquals(
+            "the redelivery did not enqueue a second stage 2",
+            0,
+            stageTwoWorkCount()
+        )
+    }
+
+    @Test
     fun `a Telecom call that ended unattended is written to the log`() {
         // without the line the log cannot tell a call that rang and was missed from no call at all
         room = serverRoom(hasCall = false)
@@ -260,8 +391,8 @@ class NotificationWorkerCallTelecomTest {
     }
 
     /** Stage 1 of a fresh call push: rings, registers the call with Telecom, enqueues stage 2; the input of it. */
-    private fun ringFromPush(): Data {
-        val stageOne = worker(callPushInput())
+    private fun ringFromPush(roomToken: String = ROOM_TOKEN): Data {
+        val stageOne = worker(callPushInput(roomToken))
         assertTrue("stage 1 succeeded", stageOne.doWork() is ListenableWorker.Result.Success)
 
         val stageTwoInput = enqueuedStageTwoInput()
@@ -270,7 +401,7 @@ class NotificationWorkerCallTelecomTest {
             "stage 1 shows the ringing notification",
             NotificationUtils.isNotificationVisible(context, notificationId)
         )
-        assertTrue("stage 1 registered the ringing call with Telecom", telecomManager.hasActiveCall(ROOM_TOKEN))
+        assertTrue("stage 1 registered the ringing call with Telecom", telecomManager.hasActiveCall(roomToken))
         // as if Telecom had added the call and handed its scope to the app
         callControlScopeField.set(telecomManager, callControlScope)
         return stageTwoInput
@@ -282,10 +413,10 @@ class NotificationWorkerCallTelecomTest {
     }
 
     /** TelecomManager dropped the call and told Telecom to disconnect it with [cause], once. */
-    private fun assertCallEndedWith(cause: Int) {
+    private fun assertCallEndedWith(cause: Int, roomToken: String = ROOM_TOKEN) {
         assertFalse(
             "The Telecom call outlived the ring: it is still registered",
-            telecomManager.hasActiveCall(ROOM_TOKEN)
+            telecomManager.hasActiveCall(roomToken)
         )
         assertEquals("the cause TelecomManager sent to Telecom", listOf(cause), disconnectCauses)
     }
@@ -307,14 +438,43 @@ class NotificationWorkerCallTelecomTest {
         Thread.sleep(SAME_MOMENT_MS)
     }
 
-    private fun callPushInput(): Data {
+    private fun callPushInput(roomToken: String = ROOM_TOKEN): Data {
         pushCount++
-        val subject = callPushSubject(FIRST_PUSH_NOTIFICATION_ID + pushCount)
+        val subject = callPushSubject(roomToken, FIRST_PUSH_NOTIFICATION_ID + pushCount)
         return Data.Builder()
             .putLong(BundleKeys.KEY_NOTIFICATION_USER_ID, USER_ID)
             .putString(BundleKeys.KEY_NOTIFICATION_CLEARTEXT_SUBJECT, subject)
             .build()
     }
+
+    /** The delete push of the server for the notification of the last call push. */
+    private fun deletePushInput(): Data =
+        deleteInput("""{"app":"spreed","type":"delete","delete":true,"id":"room1","nid":${callPushNid()}}""")
+
+    private fun deleteAllPushInput(): Data =
+        deleteInput("""{"app":"spreed","type":"delete","delete-all":true,"id":"room1","nid":${callPushNid()}}""")
+
+    private fun deleteMultiplePushInput(): Data {
+        val nid = callPushNid()
+        val subject = """{"app":"spreed","type":"delete","delete-multiple":true,"id":"room1","nids":[$nid]}"""
+        return deleteInput(subject)
+    }
+
+    /** The server notification id the last call push carried. */
+    private fun callPushNid(): Long = FIRST_PUSH_NOTIFICATION_ID + pushCount
+
+    private fun deleteInput(subject: String): Data =
+        Data.Builder()
+            .putLong(BundleKeys.KEY_NOTIFICATION_USER_ID, USER_ID)
+            .putString(BundleKeys.KEY_NOTIFICATION_CLEARTEXT_SUBJECT, subject)
+            .build()
+
+    /** The stage-2 work requests of the account the test WorkManager holds. */
+    private fun stageTwoWorkCount(): Int =
+        WorkManager.getInstance(context)
+            .getWorkInfosByTag(NotificationWorker.networkStageTag(USER_ID))
+            .get()
+            .count { it.id !in knownStageTwoWork }
 
     /** The input of the stage 2 that stage 1 enqueued for the push, as WorkManager stored it. */
     private fun enqueuedStageTwoInput(): Data {
@@ -416,6 +576,7 @@ class NotificationWorkerCallTelecomTest {
     private companion object {
         private const val USER_ID = 7L
         private const val ROOM_TOKEN = "room1"
+        private const val NEXT_ROOM_TOKEN = "room2"
         private const val FEATURE_CONVERSATION_V4 = "conversation-v4"
         private const val FIRST_PUSH_NOTIFICATION_ID = 4242L
         private const val PARTICIPANTS_EMPTY =
@@ -428,8 +589,8 @@ class NotificationWorkerCallTelecomTest {
         private const val OUTCOME_PREFIX = "Unattended incoming call ended"
 
         /** The call push of the server for the notification [notificationId]: one stage 2 per push. */
-        private fun callPushSubject(notificationId: Long): String =
-            """{"app":"spreed","type":"call","subject":"Incoming call","id":"room1","nid":$notificationId}"""
+        private fun callPushSubject(roomToken: String, notificationId: Long): String =
+            """{"app":"spreed","type":"call","subject":"Incoming call","id":"$roomToken","nid":$notificationId}"""
 
         /** The server's answer to the participants poll: nobody is in the call any more. */
         private fun nobodyInTheCall(): MockResponse = MockResponse(body = PARTICIPANTS_EMPTY)

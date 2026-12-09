@@ -33,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
+@Suppress("TooManyFunctions")
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -479,6 +480,11 @@ class TelecomManagerTest {
             onRejectCall = {}
         )
 
+    private companion object {
+        private const val USER_ID = 7L
+        private const val NOTIFICATION_ID = 619L
+    }
+
     @Test
     fun testRingingIncomingCallIsWaitingForUserAndCanBeEndedByItsRegistration() {
         val registrationId = addIncomingCall()
@@ -568,5 +574,111 @@ class TelecomManagerTest {
         assertFalse(answered)
         assertFalse(telecomManager.isAnsweredNotTakenOver(registrationId))
         assertTrue(telecomManager.isWaitingForUser(registrationId))
+    }
+
+    @Test
+    fun testDeleteByNotificationIdEndsUnattendedIncomingCall() {
+        telecomManager.addIncomingCall(
+            displayName = "User 1",
+            roomToken = "roomA",
+            isVideo = false,
+            userId = USER_ID,
+            notificationId = NOTIFICATION_ID,
+            onAnswerCall = {},
+            onRejectCall = {}
+        )
+        assertTrue(telecomManager.hasActiveCall("roomA"))
+
+        telecomManager.endUnattendedCallForNotification(USER_ID, NOTIFICATION_ID, DisconnectCause.MISSED)
+
+        assertFalse(telecomManager.hasActiveCall("roomA"))
+    }
+
+    @Test
+    fun testDeleteIgnoresAnotherNotificationIdOrAccount() {
+        telecomManager.addIncomingCall(
+            displayName = "User 1",
+            roomToken = "roomA",
+            isVideo = false,
+            userId = USER_ID,
+            notificationId = NOTIFICATION_ID,
+            onAnswerCall = {},
+            onRejectCall = {}
+        )
+
+        telecomManager.endUnattendedCallForNotification(USER_ID, NOTIFICATION_ID + 1, DisconnectCause.MISSED)
+        assertTrue(telecomManager.hasActiveCall("roomA"))
+
+        telecomManager.endUnattendedCallForNotification(USER_ID + 1, NOTIFICATION_ID, DisconnectCause.MISSED)
+        assertTrue(telecomManager.hasActiveCall("roomA"))
+
+        telecomManager.endUnattendedCallForNotification(USER_ID, null, DisconnectCause.MISSED)
+        assertTrue(telecomManager.hasActiveCall("roomA"))
+    }
+
+    @Test
+    fun testDeleteLeavesAnAnsweredCallAlone() {
+        telecomManager.addIncomingCall(
+            displayName = "User 1",
+            roomToken = "roomA",
+            isVideo = false,
+            userId = USER_ID,
+            notificationId = NOTIFICATION_ID,
+            onAnswerCall = {},
+            onRejectCall = {}
+        )
+        telecomManager.markIncomingCallAnswered("roomA")
+
+        telecomManager.endUnattendedCallForNotification(USER_ID, NOTIFICATION_ID, DisconnectCause.MISSED)
+
+        assertTrue(telecomManager.hasActiveCall("roomA"))
+    }
+
+    @Test
+    fun testDeleteAllEndsUnattendedIncomingCallOfTheAccountOnly() {
+        telecomManager.addIncomingCall(
+            displayName = "User 1",
+            roomToken = "roomA",
+            isVideo = false,
+            userId = USER_ID,
+            notificationId = NOTIFICATION_ID,
+            onAnswerCall = {},
+            onRejectCall = {}
+        )
+
+        telecomManager.endUnattendedCallForAccount(USER_ID + 1)
+        assertTrue(telecomManager.hasActiveCall("roomA"))
+
+        telecomManager.endUnattendedCallForAccount(USER_ID)
+        assertFalse(telecomManager.hasActiveCall("roomA"))
+    }
+
+    @Test
+    fun testAfterADeletedCallIncomingAndOutgoingRegisterAgain() {
+        telecomManager.addIncomingCall(
+            displayName = "User 1",
+            roomToken = "roomA",
+            isVideo = false,
+            userId = USER_ID,
+            notificationId = NOTIFICATION_ID,
+            onAnswerCall = {},
+            onRejectCall = {}
+        )
+        telecomManager.endUnattendedCallForNotification(USER_ID, NOTIFICATION_ID, DisconnectCause.MISSED)
+
+        telecomManager.addIncomingCall(
+            displayName = "User 2",
+            roomToken = "roomB",
+            isVideo = false,
+            userId = USER_ID,
+            notificationId = NOTIFICATION_ID + 1,
+            onAnswerCall = {},
+            onRejectCall = {}
+        )
+        assertTrue(telecomManager.hasActiveCall("roomB"))
+        telecomManager.endUnattendedCallForNotification(USER_ID, NOTIFICATION_ID + 1, DisconnectCause.MISSED)
+
+        telecomManager.addOutgoingCall(displayName = "User 3", roomToken = "roomC", isVideo = false)
+        assertTrue(telecomManager.hasActiveCall("roomC"))
     }
 }
