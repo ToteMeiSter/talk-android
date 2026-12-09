@@ -148,7 +148,6 @@
     <string name="nc_audio_retry">Попробовать воспроизвести снова</string>
     <string name="nc_audio_seek">Позиция воспроизведения</string>
     <string name="nc_biometric_unlock">Разблокировать %1$s</string>
-    <string name="nc_bluetooth_permission_hint">Чтобы включить динамики Bluetooth, предоставьте разрешение «Устройства поблизости».</string>
     <string name="nc_call_button_content_description_answer_video_call">Ответить с видео</string>
     <string name="nc_call_button_content_description_answer_voice_only">Ответить только голосом</string>
     <string name="nc_call_button_content_description_audio_output">Изменить аудиовыход</string>
@@ -416,6 +415,7 @@
     <string name="nc_media_quality_original_hint">Отправка в исходном качестве увеличивает расход мобильного трафика.</string>
     <string name="nc_media_quality_reduced">Сниженное качество</string>
     <string name="nc_meeting_ended">Встреча завершена</string>
+    <string name="nc_mention_everyone">Для всех</string>
     <string name="nc_message_failed">Не удалось отправить сообщение</string>
     <string name="nc_message_failed_to_send">Не удалось отправить сообщение:</string>
     <string name="nc_message_not_added_to_notes">Не удалось добавить сообщение в заметки</string>
@@ -707,6 +707,7 @@
     <string name="nc_voice_message_missing_audio_permission">Требуется разрешение на аудиозапись</string>
     <string name="nc_voice_message_recording_interrupted">Запись остановлена</string>
     <string name="nc_voice_message_slide_to_cancel">« Сдвиньте для отмены</string>
+    <string name="nc_voice_message_stop_recording">Остановить запись</string>
     <string name="nc_webinar">Вебинар</string>
     <string name="nc_webinar_description">Ограниченное обсуждение с включённым лобби — подходит для открытых вебинаров</string>
     <string name="nc_yes">Да</string>

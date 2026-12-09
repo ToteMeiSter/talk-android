@@ -56,6 +56,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -83,8 +84,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.emoji2.text.EmojiCompat
 import androidx.fragment.app.DialogFragment
-import androidx.fragment.app.commit
-import androidx.fragment.app.commitNow
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -105,7 +104,6 @@ import com.nextcloud.talk.R
 import com.nextcloud.talk.activities.BaseActivity
 import com.nextcloud.talk.activities.CallActivity
 import com.nextcloud.talk.adapters.messages.CallStartedMessageInterface
-import com.nextcloud.talk.api.NcApi
 import com.nextcloud.talk.api.NcApiCoroutines
 import com.nextcloud.talk.application.NextcloudTalkApplication
 import com.nextcloud.talk.attachmentpreview.FileAttachmentPreviewFragment
@@ -182,7 +180,6 @@ import com.nextcloud.talk.models.json.capabilities.SpreedCapabilityDto
 import com.nextcloud.talk.models.json.chat.ChatMessageDto
 import com.nextcloud.talk.models.json.conversations.ConversationEnums
 import com.nextcloud.talk.models.json.participants.ParticipantDto
-import com.nextcloud.talk.models.json.signaling.settings.SignalingSettingsOverall
 import com.nextcloud.talk.models.json.threads.ThreadInfoDto
 import com.nextcloud.talk.polls.ui.PollCreateDialogFragment
 import com.nextcloud.talk.polls.ui.PollMainDialogFragment
@@ -251,17 +248,12 @@ import com.nextcloud.talk.utils.bundle.BundleKeys.KEY_SWITCH_TO_ROOM
 import com.nextcloud.talk.utils.bundle.BundleKeys.KEY_THREAD_ID
 import com.nextcloud.talk.utils.keepContentOutOfDisplayCutout
 import com.nextcloud.talk.utils.permissions.PlatformPermissionUtil
-import com.nextcloud.talk.utils.rx.DisposableSet
 import com.nextcloud.talk.utils.setExpeditedIfSupported
 import com.nextcloud.talk.utils.singletons.ApplicationWideCurrentRoomHolder
 import com.nextcloud.talk.webrtc.Globals
 import com.nextcloud.talk.webrtc.WebSocketConnectionHelper
 import com.nextcloud.talk.webrtc.WebSocketInstance
-import com.otaliastudios.autocomplete.Autocomplete
-import io.reactivex.Observer
-import io.reactivex.android.schedulers.AndroidSchedulers
-import io.reactivex.disposables.Disposable
-import io.reactivex.schedulers.Schedulers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -291,7 +283,6 @@ import java.time.ZonedDateTime
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import javax.inject.Inject
 import kotlin.math.abs
@@ -307,9 +298,6 @@ class ChatActivity :
     private lateinit var binding: ActivityChatBinding
 
     private val orientationTracker by lazy { DeviceOrientationTracker(this) }
-
-    @Inject
-    lateinit var ncApi: NcApi
 
     @Inject
     lateinit var ncApiCoroutines: NcApiCoroutines
@@ -433,8 +421,6 @@ class ChatActivity :
     override val view: View
         get() = binding.root
 
-    val disposables = DisposableSet()
-
     var sessionIdAfterRoomJoined: String? = null
 
     /**
@@ -472,7 +458,6 @@ class ChatActivity :
     var currentConversation: ConversationModel? = null
     private var lastMessageClickTime = 0L
     private var lastMessageId = 0
-    var mentionAutocomplete: Autocomplete<*>? = null
     var layoutManager: LinearLayoutManager? = null
     var pullChatMessagesPending = false
     var startCallFromRoomSwitch: Boolean = false
@@ -532,8 +517,8 @@ class ChatActivity :
                 return
             }
 
-            val inputFragment = supportFragmentManager.findFragmentById(R.id.fragment_container_activity_chat)
-            if ((inputFragment as? MessageInputFragment)?.consumeBack() == true) {
+            // a picker in a hidden input, e.g. in the lobby, must not swallow the back press
+            if (binding.messageInputComposeView.isShown && chatMessageInput.consumeBack()) {
                 return
             }
 
@@ -561,7 +546,8 @@ class ChatActivity :
         }
     }
 
-    private lateinit var messageInputFragment: MessageInputFragment
+    private lateinit var chatMessageInput: ChatMessageInput
+    private var isMessageInputLoaded by mutableStateOf(false)
 
     val typingParticipants = HashMap<String, TypingParticipant>()
 
@@ -835,13 +821,17 @@ class ChatActivity :
             chatViewModel.getThread(conversationUser.getCredentials(), threadUrl)
         }
 
-        messageInputFragment = getMessageInputFragment()
+        chatMessageInput = ChatMessageInput(this, hasSharedText = sharedText.isNotEmpty())
         messageInputViewModel.setData(chatViewModel.getChatRepository())
         messageInputViewModel.onTemporaryMessageAdded = chatViewModel::registerSendSequence
         // sent once: sendForwardedMessages clears forwardedTexts, a replay of the intent brings them no more
         sendForwardedMessages()
 
         initObservers()
+        chatMessageInput.start()
+        setupMessageInputView()
+        // A recording which went on in the view model is picked up: the finger of the record button is gone with
+        // the old activity, so a held recording is locked, and the locked recording panel is shown by the input.
         resumeRecordingAfterRecreation()
 
         openPendingTargetMessage()
@@ -885,10 +875,9 @@ class ChatActivity :
         (supportFragmentManager.findFragmentByTag(FileAttachmentPreviewFragment.TAG) as? DialogFragment)
             ?.dismissAllowingStateLoss()
 
-        // The input saves its draft when it is removed, which needs the view models of the old room.
-        supportFragmentManager.findFragmentById(R.id.fragment_container_activity_chat)?.let {
-            supportFragmentManager.commitNow(allowStateLoss = true) { remove(it) }
-        }
+        // The input of the old room ends here: it saves its draft to the view models which are retired below,
+        // ends the typing status of the old room and stops following them.
+        chatMessageInput.stop()
 
         // no signaling message of the old room may reach the new room
         webSocketInstance?.getSignalingMessageReceiver()?.removeListener(localParticipantMessageListener)
@@ -924,7 +913,6 @@ class ChatActivity :
      */
     private fun resetRoomState() {
         getRoomInfoTimerHandler?.removeCallbacksAndMessages(null)
-        disposables.dispose()
         webSocketInstance = null
         signalingMessageSender = null
         externalSignalingServer = null
@@ -933,7 +921,6 @@ class ChatActivity :
         typingParticipants.values.forEach { it.cancelTimer() }
         typingParticipants.clear()
         typingParticipantNames = emptyList()
-        mentionAutocomplete?.dismissPopup()
 
         pendingHighlightRetryJob?.cancel()
         centerSelectedMessageJob?.cancel()
@@ -975,7 +962,7 @@ class ChatActivity :
         binding.outOfOfficeComposeView.visibility = View.GONE
         binding.voiceRecordingLock.visibility = View.GONE
         binding.typingIndicatorComposeView.visibility = View.VISIBLE
-        binding.fragmentContainerActivityChat.visibility = View.VISIBLE
+        binding.messageInputComposeView.visibility = View.VISIBLE
         binding.genericComposeView.setContent {}
     }
 
@@ -1565,14 +1552,25 @@ class ChatActivity :
         chatViewModel.showReactionsSheet(messageId.toLong())
     }
 
-    private fun getMessageInputFragment(): MessageInputFragment {
-        val internalId = conversationUser!!.id.toString() + "@" + roomToken
-        return MessageInputFragment().apply {
-            arguments = Bundle().apply {
-                putString(CONVERSATION_INTERNAL_ID, internalId)
-                putString(BundleKeys.KEY_SHARED_TEXT, sharedText)
+    private fun setupMessageInputView() {
+        binding.messageInputComposeView.setContent {
+            MaterialTheme(colorScheme = viewThemeUtils.getColorScheme(this@ChatActivity)) {
+                CompositionLocalProvider(LocalViewThemeUtils provides viewThemeUtils) {
+                    if (isMessageInputLoaded) {
+                        chatMessageInput.Content()
+                    }
+                }
             }
         }
+    }
+
+    fun showSnackbar(@StringRes message: Int, duration: SnackbarDuration = SnackbarDuration.Long) {
+        showSnackbar(getString(message), duration)
+    }
+
+    fun showSnackbar(message: String, duration: SnackbarDuration = SnackbarDuration.Long) {
+        val length = if (duration == SnackbarDuration.Short) Snackbar.LENGTH_SHORT else Snackbar.LENGTH_LONG
+        Snackbar.make(binding.root, message, length).show()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1897,15 +1895,9 @@ class ChatActivity :
                     chatApiVersion = ApiUtils.getChatApiVersion(spreedCapabilities, intArrayOf(1))
                     _participantPermissionsFlow.value =
                         ParticipantPermissions(spreedCapabilities, state.conversationModel!!)
-                    // a locked recording keeps its panel: the observer of the lock does not run again
-                    val recordingLocked = chatViewModel.getVoiceRecordingLocked.value == true
-                    supportFragmentManager.commit {
-                        setReorderingAllowed(true) // optimizes out redundant replace operations
-                        replace(
-                            R.id.fragment_container_activity_chat,
-                            if (recordingLocked) MessageInputVoiceRecordingFragment() else messageInputFragment
-                        )
-                    }
+                    // the input is shown once the capabilities are there; a locked recording keeps its panel,
+                    // which the input switches to itself when the locked state is set
+                    isMessageInputLoaded = true
 
                     if (isScreenResumed) {
                         ensureJoined()
@@ -2027,7 +2019,7 @@ class ChatActivity :
                     val scheduledTimeText = dateUtils.getLocalDateTimeStringFromTimestamp(
                         scheduledAt * DateConstants.SECOND_DIVIDER
                     )
-                    messageInputFragment.onScheduledMessageSent()
+                    chatMessageInput.onScheduledMessageSent()
                     Snackbar.make(
                         binding.root,
                         getString(R.string.nc_message_scheduled_at, scheduledTimeText),
@@ -2049,13 +2041,13 @@ class ChatActivity :
             when (state) {
                 is ChatViewModel.ScheduledMessagesSuccessState -> {
                     hasScheduledMessages = state.messages.isNotEmpty()
-                    messageInputFragment.updateScheduledMessagesAvailability(hasScheduledMessages)
+                    chatMessageInput.updateScheduledMessagesAvailability(hasScheduledMessages)
                     updateToolbarState()
                 }
 
                 is ChatViewModel.ScheduledMessagesErrorState -> {
                     hasScheduledMessages = false
-                    messageInputFragment.updateScheduledMessagesAvailability(false)
+                    chatMessageInput.updateScheduledMessagesAvailability(false)
                     updateToolbarState()
                 }
 
@@ -2147,15 +2139,6 @@ class ChatActivity :
         chatViewModel.getVoiceRecordingLocked.observe(roomLifecycle) { showContiniousVoiceRecording ->
             if (showContiniousVoiceRecording) {
                 binding.voiceRecordingLock.visibility = View.GONE
-                supportFragmentManager.commit {
-                    setReorderingAllowed(true) // apparently used for optimizations
-                    replace(R.id.fragment_container_activity_chat, MessageInputVoiceRecordingFragment())
-                }
-            } else {
-                supportFragmentManager.commit {
-                    setReorderingAllowed(true)
-                    replace(R.id.fragment_container_activity_chat, getMessageInputFragment())
-                }
             }
         }
 
@@ -2182,8 +2165,9 @@ class ChatActivity :
             }
         }
 
-        chatViewModel.recordTouchObserver.observe(roomLifecycle) { y ->
-            binding.voiceRecordingLock.y -= y
+        // the offset is the whole distance, so the last one is right again when the activity is recreated
+        chatViewModel.voiceRecordingLockOffset.observe(this) { offset ->
+            binding.voiceRecordingLock.translationY = -offset
         }
 
         chatViewModel.unbindRoomResult.observe(roomLifecycle) { uiState ->
@@ -3088,9 +3072,9 @@ class ChatActivity :
         if (isReadOnlyConversation() ||
             (permissions?.hasChatPermission() == false && (!isChannel || permissions.hasReactPermission() == false))
         ) {
-            binding.fragmentContainerActivityChat.visibility = View.GONE
+            binding.messageInputComposeView.visibility = View.GONE
         } else {
-            binding.fragmentContainerActivityChat.visibility = View.VISIBLE
+            binding.messageInputComposeView.visibility = View.VISIBLE
         }
     }
 
@@ -3130,7 +3114,7 @@ class ChatActivity :
 
     private fun showLobbyView() {
         binding.chatEmptyStateComposeView.visibility = View.VISIBLE
-        binding.fragmentContainerActivityChat.visibility = View.GONE
+        binding.messageInputComposeView.visibility = View.GONE
         binding.typingIndicatorComposeView.visibility = View.GONE
 
         val sb = StringBuilder()
@@ -3537,10 +3521,6 @@ class ChatActivity :
         } else {
             Log.d(TAG, "not leaving room...")
         }
-
-        if (mentionAutocomplete != null && mentionAutocomplete!!.isPopupShowing) {
-            mentionAutocomplete?.dismissPopup()
-        }
     }
 
     private fun isActivityNotChangingConfigurations(): Boolean = !isChangingConfigurations
@@ -3570,8 +3550,6 @@ class ChatActivity :
         if (actionBar != null) {
             actionBar?.setIcon(null)
         }
-
-        disposables.dispose()
     }
 
     private fun joinRoomWithPassword() {
@@ -3651,60 +3629,7 @@ class ChatActivity :
         }
 
         if (currentConversation!!.remoteServer?.isNotEmpty() == true) {
-            val apiVersion = ApiUtils.getSignalingApiVersion(conversationUser!!, intArrayOf(ApiUtils.API_V3, 2, 1))
-            ncApi.getSignalingSettings(
-                credentials,
-                ApiUtils.getUrlForSignalingSettings(apiVersion, conversationUser!!.baseUrl, roomToken)
-            )
-                .subscribeOn(Schedulers.io())
-                ?.observeOn(AndroidSchedulers.mainThread())
-                ?.subscribe(object : Observer<SignalingSettingsOverall> {
-                    override fun onSubscribe(d: Disposable) {
-                        disposables.add(d)
-                    }
-
-                    override fun onNext(signalingSettingsOverall: SignalingSettingsOverall) {
-                        if (signalingSettingsOverall.ocs!!.settings!!.externalSignalingServer == null ||
-                            signalingSettingsOverall.ocs!!.settings!!.externalSignalingServer?.isEmpty() == true
-                        ) {
-                            return
-                        }
-
-                        externalSignalingServer = ExternalSignalingServer()
-                        externalSignalingServer!!.externalSignalingServer = signalingSettingsOverall.ocs!!.settings!!
-                            .externalSignalingServer
-                        externalSignalingServer!!.externalSignalingTicket = signalingSettingsOverall.ocs!!.settings!!
-                            .externalSignalingTicket
-                        externalSignalingServer!!.federation = signalingSettingsOverall.ocs!!.settings!!.federation
-
-                        webSocketInstance = WebSocketConnectionHelper.getExternalSignalingInstanceForServer(
-                            externalSignalingServer!!.externalSignalingServer,
-                            conversationUser,
-                            externalSignalingServer!!.externalSignalingTicket,
-                            TextUtils.isEmpty(credentials)
-                        )
-
-                        if (webSocketInstance != null) {
-                            webSocketInstance?.joinRoomWithRoomTokenAndSession(
-                                roomToken,
-                                sessionIdAfterRoomJoined,
-                                externalSignalingServer?.federation
-                            )
-                        }
-
-                        signalingMessageSender = webSocketInstance?.signalingMessageSender
-                        webSocketInstance?.getSignalingMessageReceiver()?.addListener(localParticipantMessageListener)
-                        webSocketInstance?.getSignalingMessageReceiver()?.addListener(conversationMessageListener)
-                    }
-
-                    override fun onError(e: Throwable) {
-                        Log.e(TAG, e.message, e)
-                    }
-
-                    override fun onComplete() {
-                        // unused atm
-                    }
-                })
+            lifecycleScope.launch { setupFederatedWebsocket() }
         } else {
             webSocketInstance = WebSocketConnectionHelper.getWebSocketInstanceForUser(conversationUser!!)
 
@@ -3722,6 +3647,43 @@ class ChatActivity :
                 Log.d(TAG, "webSocketInstance not set up. This is only expected when not using the HPB")
             }
         }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun setupFederatedWebsocket() {
+        val apiVersion = ApiUtils.getSignalingApiVersion(conversationUser, intArrayOf(ApiUtils.API_V3, 2, 1))
+        val settings = try {
+            ncApiCoroutines.getSignalingSettings(
+                credentials,
+                ApiUtils.getUrlForSignalingSettings(apiVersion, conversationUser.baseUrl, roomToken)
+            ).ocs?.settings
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, e.message, e)
+            return
+        }
+        if (settings?.externalSignalingServer.isNullOrEmpty()) {
+            return
+        }
+
+        val server = ExternalSignalingServer()
+        server.externalSignalingServer = settings.externalSignalingServer
+        server.externalSignalingTicket = settings.externalSignalingTicket
+        server.federation = settings.federation
+        externalSignalingServer = server
+
+        webSocketInstance = WebSocketConnectionHelper.getExternalSignalingInstanceForServer(
+            server.externalSignalingServer,
+            conversationUser,
+            server.externalSignalingTicket,
+            TextUtils.isEmpty(credentials)
+        )
+        webSocketInstance?.joinRoomWithRoomTokenAndSession(roomToken, sessionIdAfterRoomJoined, server.federation)
+
+        signalingMessageSender = webSocketInstance?.signalingMessageSender
+        webSocketInstance?.getSignalingMessageReceiver()?.addListener(localParticipantMessageListener)
+        webSocketInstance?.getSignalingMessageReceiver()?.addListener(conversationMessageListener)
     }
 
     // this is triggered too often when scrolling. Must be made sure it's triggered only once.

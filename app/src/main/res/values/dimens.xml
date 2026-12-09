@@ -22,7 +22,6 @@
     <dimen name="video_recording_preview_max_side">480dp</dimen>
     <!-- below the lock button of the voice recording (6dp), above the messages -->
     <dimen name="video_recording_scrim_elevation">2dp</dimen>
-    <dimen name="video_recording_indicator_size">24dp</dimen>
     <!-- below this height of the area above the recording panel the preview keeps a smaller gap -->
     <dimen name="video_recording_preview_short_area">200dp</dimen>
 
@@ -73,7 +72,6 @@
     <dimen name="poll_buttons_min_width">150dp</dimen>
 
     <dimen name="fab_small">40dp</dimen>
-    <dimen name="side_margin">16dp</dimen>
 
     <dimen name="notification_icon_width">24dp</dimen>
     <dimen name="notification_icon_height">24dp</dimen>

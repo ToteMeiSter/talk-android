@@ -148,7 +148,6 @@
     <string name="nc_audio_retry">Yeniden oynat</string>
     <string name="nc_audio_seek">Oynatma konumu</string>
     <string name="nc_biometric_unlock">%1$s kilidini aç</string>
-    <string name="nc_bluetooth_permission_hint">Bluetooth hoparlörleri açmak için lütfen \"Yakındaki aygıtlar\" iznini verin.</string>
     <string name="nc_call_button_content_description_answer_video_call">Görüntülü arama olarak yanıtla</string>
     <string name="nc_call_button_content_description_answer_voice_only">Yalnızca sesli arama olarak yanıtla</string>
     <string name="nc_call_button_content_description_audio_output">Ses çıkışını değiştir</string>
@@ -407,6 +406,7 @@
     <string name="nc_media_quality_original_hint">Özgün kalitede gönderim daha fazla mobil veri kullanır.</string>
     <string name="nc_media_quality_reduced">Azaltılmış kalite</string>
     <string name="nc_meeting_ended">Toplantı sona erdi</string>
+    <string name="nc_mention_everyone">Herkes</string>
     <string name="nc_message_failed">İleti gönderilemedi</string>
     <string name="nc_message_failed_to_send">İleti gönderilemedi.</string>
     <string name="nc_message_not_added_to_notes">İleti notlara eklenemedi</string>
@@ -686,6 +686,7 @@
     <string name="nc_voice_message_missing_audio_permission">Ses kaydetme izninin verilmesi gereklidir</string>
     <string name="nc_voice_message_recording_interrupted">Kayıt durduruldu</string>
     <string name="nc_voice_message_slide_to_cancel">« İptal etmek için kaydırın</string>
+    <string name="nc_voice_message_stop_recording">Kaydı durdur</string>
     <string name="nc_webinar">İnternet sunumu</string>
     <string name="nc_webinar_description">Bekleme odası ile görüşme, herkese açık internet toplantıları için ideal</string>
     <string name="nc_yes">Evet</string>

@@ -686,6 +686,7 @@
     <string name="nc_voice_message_missing_audio_permission">Permission for audio recording is required</string>
     <string name="nc_voice_message_recording_interrupted">Recording stopped</string>
     <string name="nc_voice_message_slide_to_cancel">« Slide to cancel</string>
+    <string name="nc_voice_message_stop_recording">Stop recording</string>
     <string name="nc_webinar">Webinar</string>
     <string name="nc_webinar_description">Restricted conversation with lobby enabled, ideal for public webinars</string>
     <string name="nc_yes">Yes</string>

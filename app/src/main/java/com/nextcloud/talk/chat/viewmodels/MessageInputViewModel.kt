@@ -25,10 +25,10 @@ import com.nextcloud.talk.chat.data.model.ChatMessage
 import com.nextcloud.talk.chat.data.network.ChatNetworkDataSource
 import com.nextcloud.talk.jobs.SendMessageWorker
 import com.nextcloud.talk.models.MessageDraft
+import com.nextcloud.talk.models.MessageDraftMention
 import com.nextcloud.talk.models.json.chat.ChatOverallSingleMessage
 import com.nextcloud.talk.models.json.chat.ChatUtils
 import com.nextcloud.talk.utils.message.SendMessageUtils
-import io.reactivex.disposables.Disposable
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -57,7 +57,8 @@ class MessageInputViewModel :
         val quotedImageUrl: String? = null,
         val threadTitle: String? = null,
         val editMessage: ChatMessage? = null,
-        val isThreadCreationInProgress: Boolean = false
+        val isThreadCreationInProgress: Boolean = false,
+        val mentions: List<MessageDraftMention> = emptyList()
     )
 
     enum class LifeCycleFlag {
@@ -82,7 +83,6 @@ class MessageInputViewModel :
     lateinit var chatRepository: ChatMessageRepository
     lateinit var chatNetworkDataSource: ChatNetworkDataSource
     lateinit var currentLifeCycleFlag: LifeCycleFlag
-    val disposableSet = mutableSetOf<Disposable>()
 
     // Serializes addTemporaryMessage()+SendMessageWorker.enqueue() across sendChatMessage() calls.
     // Without it, several messages sent in quick succession each await their own independent local
@@ -105,8 +105,6 @@ class MessageInputViewModel :
     override fun onPause(owner: LifecycleOwner) {
         super.onPause(owner)
         currentLifeCycleFlag = LifeCycleFlag.PAUSED
-        disposableSet.forEach { disposable -> disposable.dispose() }
-        disposableSet.clear()
         audioRecorderManager.handleOnPause()
         mediaPlayerManager.handleOnPause()
     }
@@ -286,6 +284,10 @@ class MessageInputViewModel :
         _inputState.update { it.copy(messageCursor = cursor) }
     }
 
+    fun updateMentions(mentions: List<MessageDraftMention>) {
+        _inputState.update { it.copy(mentions = mentions) }
+    }
+
     fun updateThreadTitle(title: String) {
         _inputState.update { it.copy(threadTitle = title) }
     }
@@ -300,7 +302,8 @@ class MessageInputViewModel :
                 quotedMessageText = draft.quotedMessageText,
                 quotedImageUrl = draft.quotedImageUrl,
                 threadTitle = draft.threadTitle,
-                isThreadCreationInProgress = false
+                isThreadCreationInProgress = false,
+                mentions = draft.mentions
             )
         }
     }
@@ -313,7 +316,8 @@ class MessageInputViewModel :
             quotedDisplayName = _inputState.value.quotedDisplayName,
             quotedMessageText = _inputState.value.quotedMessageText,
             quotedImageUrl = _inputState.value.quotedImageUrl,
-            threadTitle = _inputState.value.threadTitle
+            threadTitle = _inputState.value.threadTitle,
+            mentions = _inputState.value.mentions
         )
 
     fun reply(message: ChatMessage?) {
@@ -348,7 +352,8 @@ class MessageInputViewModel :
             it.copy(
                 editMessage = message,
                 messageText = text,
-                messageCursor = text.length
+                messageCursor = text.length,
+                mentions = emptyList()
             )
         }
         _getEditChatMessage.value = message

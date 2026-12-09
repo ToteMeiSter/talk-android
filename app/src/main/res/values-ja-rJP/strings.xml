@@ -93,7 +93,6 @@
     <string name="nc_audio_player_next">次へ</string>
     <string name="nc_audio_player_previous">前へ</string>
     <string name="nc_biometric_unlock">%1$sを解除</string>
-    <string name="nc_bluetooth_permission_hint">Bluetooth スピーカーを有効にするには、「近くのデバイス」の権限を付与してください。</string>
     <string name="nc_call_button_content_description_answer_video_call">ビデオ通話で対応する</string>
     <string name="nc_call_button_content_description_answer_voice_only">音声通話のみで応答する</string>
     <string name="nc_call_button_content_description_audio_output">音声出力を変更する</string>
@@ -270,6 +269,7 @@
     <string name="nc_manual">未設定</string>
     <string name="nc_mark_as_read">既読にする</string>
     <string name="nc_mark_as_unread">未読にする</string>
+    <string name="nc_mention_everyone">皆さん</string>
     <string name="nc_message_failed_to_send">メッセージの送信に失敗しました:</string>
     <string name="nc_message_quote_cancel_reply">返信をキャンセル</string>
     <string name="nc_message_read">メッセージ既読</string>
@@ -465,6 +465,7 @@
     <string name="nc_voice_message_hold_to_record_info">長押しして録音、離して送信</string>
     <string name="nc_voice_message_missing_audio_permission">音声の録音を許可する権限が必要です</string>
     <string name="nc_voice_message_slide_to_cancel">« スライドしてキャンセル</string>
+    <string name="nc_voice_message_stop_recording">レコーディングを停止</string>
     <string name="nc_webinar">ウェビナー</string>
     <string name="nc_yes">はい</string>
     <string name="nc_zoom_in">拡大</string>

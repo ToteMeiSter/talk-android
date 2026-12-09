@@ -7,9 +7,6 @@
 
 package com.nextcloud.talk.chat
 
-import android.view.MotionEvent
-import android.view.View
-
 /**
  * What the record button of the message input records while it is held.
  */
@@ -62,17 +59,3 @@ fun resolveRecordStart(
  */
 fun releasesVideoAudioFocusOnClear(activeMode: RecordInputMode, recordingInProgress: Boolean): Boolean =
     activeMode == RecordInputMode.VIDEO && recordingInProgress
-
-/**
- * Lets the record button process a touch event, e.g. for its pressed state, without the click it would generate. The
- * touch listener switches the mode itself, and the view posts its click only after the touch has been handled, so the
- * release is consumed here and never reaches the view. A click which does not come from a touch (TalkBack, Switch
- * Access, keyboard) is not affected and switches the mode through the click listener.
- */
-fun forwardRecordButtonTouch(view: View, event: MotionEvent): Boolean =
-    if (event.action == MotionEvent.ACTION_UP) {
-        view.isPressed = false
-        true
-    } else {
-        view.onTouchEvent(event)
-    }

@@ -407,6 +407,7 @@
     <string name="nc_media_quality_original_hint">傳送原始畫質會使用較多流動數據。</string>
     <string name="nc_media_quality_reduced">較低畫質</string>
     <string name="nc_meeting_ended">會議已結束</string>
+    <string name="nc_mention_everyone">所有人</string>
     <string name="nc_message_failed">傳送訊息失敗</string>
     <string name="nc_message_failed_to_send">傳送訊息失敗︰</string>
     <string name="nc_message_not_added_to_notes">無法將訊息新增至筆記</string>
@@ -686,6 +687,7 @@
     <string name="nc_voice_message_missing_audio_permission">需要錄音許可</string>
     <string name="nc_voice_message_recording_interrupted">錄製已停止</string>
     <string name="nc_voice_message_slide_to_cancel">« 滑動取消</string>
+    <string name="nc_voice_message_stop_recording">停止錄音</string>
     <string name="nc_webinar">網絡研討會</string>
     <string name="nc_webinar_description">已啟用等候區的受限制對話，適合公開網上研討會</string>
     <string name="nc_yes">是</string>

@@ -114,7 +114,6 @@
     <string name="nc_audio_player_next">Seguinte</string>
     <string name="nc_audio_player_previous">Anterior</string>
     <string name="nc_biometric_unlock">Desbloquear %1$s</string>
-    <string name="nc_bluetooth_permission_hint">Para activar os altofalantes Bluetooth, conceda os permiso para «Dispositivos próximos».</string>
     <string name="nc_call_button_content_description_answer_video_call">Responda como videochamada</string>
     <string name="nc_call_button_content_description_answer_voice_only">Responda só como chamada de voz</string>
     <string name="nc_call_button_content_description_audio_output">Cambiar a saída do son</string>
@@ -302,6 +301,7 @@
     <string name="nc_mark_as_read">Marcar como lido</string>
     <string name="nc_mark_as_unread">Marcar como sen ler</string>
     <string name="nc_meeting_ended">Rematou a xuntanza</string>
+    <string name="nc_mention_everyone">Todos</string>
     <string name="nc_message_failed">Produciuse un fallo ao enviar a mensaxe</string>
     <string name="nc_message_failed_to_send">Produciuse un fallo ao enviar a mensaxe:</string>
     <string name="nc_message_quote_cancel_reply">Cancelar a resposta</string>
@@ -538,6 +538,7 @@
     <string name="nc_voice_message_hold_to_record_info">Manteña premido para gravar, solte para enviar.</string>
     <string name="nc_voice_message_missing_audio_permission">Precísase de permiso para gravar son</string>
     <string name="nc_voice_message_slide_to_cancel">« Esvare para cancelar</string>
+    <string name="nc_voice_message_stop_recording">Deter a gravación</string>
     <string name="nc_webinar">Seminario web</string>
     <string name="nc_yes">Si</string>
     <string name="nc_zoom_in">Achegar</string>
