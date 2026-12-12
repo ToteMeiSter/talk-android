@@ -11,9 +11,6 @@ import android.content.Context
 import android.media.AudioManager
 import androidx.lifecycle.Observer
 import androidx.media3.common.Player
-import com.nextcloud.talk.application.NextcloudTalkApplication
-
-private const val TAG = "PlaybackAudioFocus"
 
 /**
  * Whether a player needs the audio focus: while it plays or is about to play, not while it is paused, idle or at the
@@ -25,7 +22,7 @@ fun playerNeedsAudioFocus(playWhenReady: Boolean, playbackState: Int): Boolean =
 /**
  * Holds the audio focus of the app while a player plays, so that the music of another app pauses and, after the
  * playback, comes back: the focus is transient. The player is paused when the focus is lost.
- * [refresh] checks [applies] again after the media changed. [release] gives the focus back.
+ * [release] gives the focus back.
  */
 class PlaybackAudioFocus(context: Context, private val player: Player) : Player.Listener {
     private val focusManager = AudioFocusRequestManager(
@@ -35,23 +32,25 @@ class PlaybackAudioFocus(context: Context, private val player: Player) : Player.
     private val focusLostObserver = Observer<AudioFocusRequestManager.ManagerState> { player.pause() }
     private var held = false
 
-    /** Tells whether what plays now needs the focus held here. */
-    var applies: () -> Boolean = { true }
+    /** Whether this holder takes the focus at all; the player holds its own focus when it is false. */
+    var applies = true
+        set(value) {
+            field = value
+            update()
+        }
 
     init {
         focusManager.getManagerState.observeForever(focusLostObserver)
         player.addListener(this)
     }
 
-    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = refresh()
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = update()
 
-    override fun onPlaybackStateChanged(playbackState: Int) = refresh()
+    override fun onPlaybackStateChanged(playbackState: Int) = update()
 
-    fun refresh() {
-        val needed = applies() && playerNeedsAudioFocus(player.playWhenReady, player.playbackState)
+    private fun update() {
+        val needed = applies && playerNeedsAudioFocus(player.playWhenReady, player.playbackState)
         if (needed != held) {
-            NextcloudTalkApplication.sharedApplication?.logger
-                ?.i(TAG, "playback needs focus: $needed (state ${player.playbackState})")
             held = needed
             focusManager.audioFocusRequest(needed) {}
         }

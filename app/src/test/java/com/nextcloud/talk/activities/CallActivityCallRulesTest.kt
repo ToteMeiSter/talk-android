@@ -2,169 +2,118 @@
  * Nextcloud Talk - Android Client
  *
  * SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
- * SPDX-License-Identifier: GPL-3.0-or-later
  */
 package com.nextcloud.talk.activities
 
 import android.app.Application
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
+import android.os.Bundle
 import com.nextcloud.talk.api.NcApi
 import com.nextcloud.talk.data.user.model.User
+import com.nextcloud.talk.models.json.capabilities.CapabilitiesDto
+import com.nextcloud.talk.models.json.capabilities.SpreedCapabilityDto
 import com.nextcloud.talk.jobs.CallPushPayload
 import com.nextcloud.talk.models.json.generic.GenericOverall
-import com.nextcloud.talk.webrtc.PublisherRejoinPolicy
+import com.nextcloud.talk.call.TelecomManager
+import com.nextcloud.talk.services.CallForegroundService
+import com.nextcloud.talk.utils.bundle.BundleKeys.KEY_CONVERSATION_NAME
+import com.nextcloud.talk.utils.bundle.BundleKeys.KEY_ROOM_TOKEN
 import io.reactivex.Observable
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.util.concurrent.TimeUnit
 
 /**
- * The wiring of the call rules in [CallActivity]: the ring time, the give-up deadline, the call held for the
- * "own call" filter and the leave of a rejoin. The activity is built without `onCreate` (no Dagger, no WebRTC); the
- * handler of the UI states is a mock, so only the timers on the own rejoin handler run.
+ * The call rules that now live in [CallForegroundService]: the flag of the held Telecom connection (the "own call"
+ * filter of the push worker) across the call statuses, and the leave of a rejoin, which stays in the call on the
+ * server while the user is alone in it. The ring time itself is the timer of the session holder (45 s), covered by
+ * CallSessionStateHolderTest.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [33])
 class CallActivityCallRulesTest {
 
-    private lateinit var activity: CallActivity
     private val ncApi: NcApi = mock()
+    private val telecomManager: TelecomManager = mock()
+    private lateinit var service: CallForegroundService
 
     @Before
     fun setUp() {
-        activity = Robolectric.buildActivity(CallActivity::class.java).get()
+        whenever(ncApi.leaveCall(anyOrNull(), any(), anyOrNull())).thenReturn(Observable.just(GenericOverall()))
+        whenever(telecomManager.hasActiveCall(anyOrNull())).thenReturn(false)
+
+        service = Robolectric.buildService(CallForegroundService::class.java).create().get()
+        service.ncApi = ncApi
+        service.telecomManager = telecomManager
         val user: User = mock()
         whenever(user.id).thenReturn(USER_ID)
+        whenever(user.current).thenReturn(true)
         whenever(user.hasSpreedFeatureCapability(any())).thenReturn(true)
-        setField("conversationUser", user)
-        setField("roomToken", TOKEN)
-        setField("baseUrl", "https://test.example.com")
-        setField("ncApi", ncApi)
-        setField("isCallSetUp", true)
-        // the UI states are not under test: their handler does nothing
-        setField("handler", mock<Handler>())
-        // the policy counts with the clock of the looper, which the test moves
-        setField("publisherRejoinPolicy", PublisherRejoinPolicy { SystemClock.uptimeMillis() })
+        val spreed = SpreedCapabilityDto().apply { features = listOf("conversation-v4") }
+        val capabilities = CapabilitiesDto().apply { this.spreedCapability = spreed }
+        whenever(user.capabilities).thenReturn(capabilities)
+        service.attachSession(
+            Bundle().apply {
+                putString(KEY_ROOM_TOKEN, TOKEN)
+                putString(KEY_CONVERSATION_NAME, "Test call")
+            },
+            user
+        )
     }
 
     @After
     fun tearDown() {
         CallActivity.activeCall = null
+        service.onDestroy()
     }
 
     @Test
-    fun theRingTimeEndsAtFiftyFiveSecondsAlsoWhileTheJoinIsFailing() {
-        setCallState(CallStatus.JOINED)
-        idle(50)
-        // the failure at t=50 s: no JOINED comes any more
-        setCallState(CallStatus.PUBLISHER_FAILED)
-        idle(4)
-        assertEquals(CallStatus.PUBLISHER_FAILED, status())
-
-        idle(2)
-
-        assertEquals(CallStatus.CALLING_TIMEOUT, status())
-    }
-
-    @Test
-    fun aRejoinDoesNotStartTheRingTimeAgain() {
-        setCallState(CallStatus.JOINED)
-        idle(30)
-        setCallState(CallStatus.PUBLISHER_FAILED)
-        idle(10)
-        setCallState(CallStatus.JOINED)
-        idle(14)
-        assertEquals(CallStatus.JOINED, status())
-
-        idle(2)
-
-        assertEquals(CallStatus.CALLING_TIMEOUT, status())
-    }
-
-    @Test
-    fun theRingTimeStopsWhenTheOtherSideIsInTheCall() {
-        setCallState(CallStatus.JOINED)
-        idle(20)
-        setCallState(CallStatus.IN_CONVERSATION)
-
-        idle(120)
-
-        assertEquals(CallStatus.IN_CONVERSATION, status())
-    }
-
-    @Test
-    fun theCallIsHeldWhileJoinedAndReleasedWhenTheRingTimeRunsOutOrTheCallEnds() {
-        setCallState(CallStatus.JOINED)
+    fun theTelecomConnectionIsHeldWhileTheCallLivesAndReleasedWhenItEnds() {
+        service.transitionCallStatus(CallStatus.JOINED)
         assertEquals(CallPushPayload.ActiveCall(USER_ID, TOKEN), CallActivity.activeCall)
 
-        setCallState(CallStatus.CALLING_TIMEOUT)
+        service.transitionCallStatus(CallStatus.RECONNECTING)
+        assertEquals(CallPushPayload.ActiveCall(USER_ID, TOKEN), CallActivity.activeCall)
+
+        service.transitionCallStatus(CallStatus.CALLING_TIMEOUT)
         assertNull(CallActivity.activeCall)
 
-        // "call again" puts the call back
-        setCallState(CallStatus.RECONNECTING)
-        assertNotNull(CallActivity.activeCall)
+        // "call again" puts the connection back
+        service.transitionCallStatus(CallStatus.RECONNECTING)
+        assertEquals(CallPushPayload.ActiveCall(USER_ID, TOKEN), CallActivity.activeCall)
 
-        setCallState(CallStatus.LEAVING)
+        service.transitionCallStatus(CallStatus.LEAVING)
         assertNull(CallActivity.activeCall)
     }
 
     @Test
     fun aRejoinAloneInTheCallDoesNotLeaveItOnTheServer() {
-        whenever(ncApi.leaveCall(anyOrNull(), any(), anyOrNull())).thenReturn(Observable.never<GenericOverall>())
+        service.transitionCallStatus(CallStatus.PUBLISHER_FAILED)
 
-        hangupNetworkCalls(leaveCall = false)
+        service.hangup(shutDownView = false, endCallForAll = false, leaveCall = false)
         verify(ncApi, never()).leaveCall(anyOrNull(), any(), anyOrNull())
 
-        hangupNetworkCalls(leaveCall = true)
-        verify(ncApi).leaveCall(anyOrNull(), any(), anyOrNull())
+        service.hangup(shutDownView = false, endCallForAll = false, leaveCall = true)
+        verify(ncApi).leaveCall(anyOrNull(), any(), eq(null))
     }
 
-    private fun status(): CallStatus? = field("currentCallStatus") as CallStatus?
-
-    private fun idle(seconds: Long) {
-        shadowOf(Looper.getMainLooper()).idleFor(seconds, TimeUnit.SECONDS)
-    }
-
-    private fun setCallState(callState: CallStatus) {
-        val method = CallActivity::class.java.getDeclaredMethod("setCallState", CallStatus::class.java)
-        method.isAccessible = true
-        method.invoke(activity, callState)
-    }
-
-    private fun hangupNetworkCalls(leaveCall: Boolean) {
-        val method = CallActivity::class.java.getDeclaredMethod(
-            "hangupNetworkCalls",
-            Boolean::class.javaPrimitiveType,
-            Boolean::class.javaPrimitiveType,
-            Long::class.javaPrimitiveType,
-            Boolean::class.javaPrimitiveType
-        )
-        method.isAccessible = true
-        method.invoke(activity, false, false, 0L, leaveCall)
-    }
-
-    private fun field(name: String): Any? =
-        CallActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity)
-
-    private fun setField(name: String, value: Any?) {
-        CallActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
+    @Test
+    fun aHangupOfAScreenLeftNeverEndsTheCallForTheOthers() {
+        // the join was requested by an earlier instance that is gone: the flag of the join is not set
+        service.hangup(shutDownView = false, endCallForAll = true, leaveCall = true)
+        verify(ncApi).leaveCall(anyOrNull(), any(), eq(null))
     }
 
     private companion object {

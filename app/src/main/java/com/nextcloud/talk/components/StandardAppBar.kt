@@ -22,6 +22,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.TopAppBarColors
@@ -45,7 +46,7 @@ private const val SUBTITLE_ALPHA = 0.75f
 /** A button shown in the bar next to the overflow menu. */
 data class AppBarAction(val icon: ImageVector, val contentDescription: String, val onClick: () -> Unit)
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "Detekt.LongMethod")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StandardAppBar(
@@ -54,7 +55,8 @@ fun StandardAppBar(
     colors: TopAppBarColors = TopAppBarDefaults.topAppBarColors(),
     subtitle: String? = null,
     centerTitle: Boolean = false,
-    actionButtons: List<AppBarAction> = emptyList()
+    actionButtons: List<AppBarAction> = emptyList(),
+    scrollBehavior: TopAppBarScrollBehavior? = null
 ) {
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
 
@@ -112,10 +114,17 @@ fun StandardAppBar(
             title = titleContent,
             colors = colors,
             navigationIcon = navigation,
-            actions = actions
+            actions = actions,
+            scrollBehavior = scrollBehavior
         )
     } else {
-        TopAppBar(title = titleContent, colors = colors, navigationIcon = navigation, actions = actions)
+        TopAppBar(
+            title = titleContent,
+            colors = colors,
+            navigationIcon = navigation,
+            actions = actions,
+            scrollBehavior = scrollBehavior
+        )
     }
 }
 

@@ -101,11 +101,7 @@ class VoiceMessageMediaService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-        // A voice message takes a transient focus, so that the music of another app pauses and comes back afterwards.
-        // Audio files are music and let the player hold a permanent focus (see onItemStarted).
-        playbackAudioFocus = PlaybackAudioFocus(this, player).also { focus ->
-            focus.applies = { player.currentMediaItem?.chatAudioKind() != ChatAudioKind.AUDIO_FILE }
-        }
+        playbackAudioFocus = PlaybackAudioFocus(this, player)
         player.addListener(PlayerListener(player))
         player.addAnalyticsListener(LoadListener())
         serviceScope.launch {
@@ -177,14 +173,16 @@ class VoiceMessageMediaService : MediaSessionService() {
         }
         if (key != null && mediaItem != null) {
             val kind = mediaItem.chatAudioKind()
-            if (kind == ChatAudioKind.AUDIO_FILE) {
-                // Give the transient focus of a voice message back before the player asks for its own, so that the
-                // app never holds two requests and the file is not paused by the loss of the first.
-                playbackAudioFocus?.refresh()
-                player.setAudioAttributes(audioAttributesFor(kind), true)
-            } else {
+            // A voice message holds a transient focus (PlaybackAudioFocus), so that the music of another app comes
+            // back after it. The focus of an audio file is the permanent one of the player. The focus that is no
+            // longer needed is given back before the other one is taken, so that the player does not see the
+            // transient focus of the app as a loss of its own focus and stays paused.
+            if (kind == ChatAudioKind.VOICE_MESSAGE) {
                 player.setAudioAttributes(audioAttributesFor(kind), false)
-                playbackAudioFocus?.refresh()
+                playbackAudioFocus?.applies = true
+            } else {
+                playbackAudioFocus?.applies = false
+                player.setAudioAttributes(audioAttributesFor(kind), true)
             }
             applyPlaybackModes(player, kind, isNewQueue)
             store.forgetPosition(key)
@@ -341,8 +339,7 @@ class VoiceMessageMediaService : MediaSessionService() {
     }
 
     companion object {
-        /** The service leaves the foreground, and its notification can be swiped away, as soon as playback stops. */
-        const val FOREGROUND_TIMEOUT_AFTER_PAUSE_MS = 0L
+        private const val FOREGROUND_TIMEOUT_AFTER_PAUSE_MS = 0L
 
         private const val SESSION_ACTIVITY_REQUEST_CODE = 4711
         private const val MAX_AUTOMATIC_RETRIES = 3

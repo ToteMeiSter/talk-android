@@ -13,52 +13,85 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
+import com.nextcloud.talk.application.NextcloudTalkApplication
+import com.nextcloud.talk.application.NextcloudTalkApplicationComponent
+import com.nextcloud.talk.chat.audio.ChatAudioDataSources
+import com.nextcloud.talk.chat.audio.ChatAudioKind
+import com.nextcloud.talk.chat.audio.ChatAudioStore
+import com.nextcloud.talk.data.network.NetworkMonitor
+import com.nextcloud.talk.utils.preferences.AppPreferences
+import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 /**
  * The voice message of the chat plays in the player of [VoiceMessageMediaService], which the chat reaches through a
- * MediaController. That player must take the transient audio focus, so that the music of another app pauses.
+ * MediaController. A voice message must take the transient audio focus, so that the music of another app pauses and
+ * comes back afterwards. An audio file uses the focus of the player itself.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class VoiceMessageMediaServiceFocusTest {
-    @Before
-    fun setUp() = VoiceMessageMediaServiceTestSupport.install()
-
-    private var createdService: VoiceMessageMediaService? = null
-
-    // A service left alive keeps its media session, and the next test then fails on "Session ID must be unique".
-    @After
-    fun tearDown() {
-        createdService?.onDestroy()
-        createdService = null
-        VoiceMessageMediaServiceTestSupport.uninstall()
-    }
-
-    private fun createService(): VoiceMessageMediaService =
-        Robolectric.buildService(VoiceMessageMediaService::class.java).create().get().also { createdService = it }
-
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val shadow = shadowOf(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+
+    @Before
+    fun setUp() {
+        // the service injects its dependencies from the application component in onCreate()
+        val component = mock<NextcloudTalkApplicationComponent> {
+            on { inject(any<VoiceMessageMediaService>()) } doAnswer {
+                (it.arguments[0] as VoiceMessageMediaService).apply {
+                    dataSources = mock<ChatAudioDataSources> {
+                        on { cacheDataSourceFactory } doReturn CacheDataSource.Factory()
+                    }
+                    store = ChatAudioStore(context)
+                    waveformLoader = mock()
+                    networkMonitor = mock<NetworkMonitor>()
+                    appPreferences = mock<AppPreferences> { on { getChatAudioRepeatMode() } doReturn "OFF" }
+                }
+                Unit
+            }
+        }
+        setSharedApplication(mock<NextcloudTalkApplication> { on { componentApplication } doReturn component })
+    }
+
+    @After
+    fun tearDown() {
+        // an unfinished service keeps its MediaSession, and the next test fails with "Session ID must be unique"
+        service?.onDestroy()
+        service = null
+        setSharedApplication(null)
+    }
+
+    private var service: VoiceMessageMediaService? = null
+
+    private fun createService(): VoiceMessageMediaService =
+        Robolectric.buildService(VoiceMessageMediaService::class.java).create().get().also { service = it }
+
+    // The setter of sharedApplication is protected; reflection is the only way in from a test.
+    private fun setSharedApplication(application: NextcloudTalkApplication?) {
+        NextcloudTalkApplication.Companion::class.java
+            .getDeclaredMethod("setSharedApplication", NextcloudTalkApplication::class.java)
+            .apply { isAccessible = true }
+            .invoke(NextcloudTalkApplication.Companion, application)
+    }
 
     private fun servicePlayer(service: VoiceMessageMediaService): Player {
         val field = VoiceMessageMediaService::class.java.getDeclaredField("mediaSession")
@@ -66,13 +99,24 @@ class VoiceMessageMediaServiceFocusTest {
         return (field.get(service) as MediaSession).player
     }
 
+    private fun mediaItem(kind: ChatAudioKind, id: Int = 1): MediaItem {
+        val file = File.createTempFile("audio", ".m4a").apply { writeBytes(ByteArray(64)) }
+        return MediaItem.Builder()
+            .setMediaId("talk-audio:1/token/$id")
+            .setUri(file.toURI().toString())
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setExtras(Bundle().apply { putString("com.nextcloud.talk.chat.audio.KIND", kind.name) })
+                    .build()
+            )
+            .build()
+    }
+
     @Test
     fun `voice message played by the chat service holds a transient audio focus`() {
-        val service = createService()
-        val player = servicePlayer(service)
-        val file = File.createTempFile("voice", ".m4a").apply { writeBytes(ByteArray(64)) }
+        val player = servicePlayer(createService())
 
-        player.setMediaItem(MediaItem.fromUri(file.toURI().toString()))
+        player.setMediaItem(mediaItem(ChatAudioKind.VOICE_MESSAGE))
         player.prepare()
         player.play()
 
@@ -84,68 +128,36 @@ class VoiceMessageMediaServiceFocusTest {
         assertNotNull("the music of the other app can come back", shadow.lastAbandonedAudioFocusRequest)
     }
 
-    // Real audio data, so that the player does not fail at once, which would end its playback and release the focus.
-    private fun silentWav(): ByteArray {
-        val data = ByteArray(WAV_SAMPLE_RATE * 2)
-        return ByteBuffer.allocate(WAV_HEADER_SIZE + data.size).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray()).putInt(WAV_HEADER_SIZE - 8 + data.size).put("WAVEfmt ".toByteArray())
-            putInt(16).putShort(1).putShort(1).putInt(WAV_SAMPLE_RATE).putInt(WAV_SAMPLE_RATE * 2)
-            putShort(2).putShort(16).put("data".toByteArray()).putInt(data.size).put(data)
-        }.array()
-    }
-
-    private fun chatItem(messageId: Int, kind: String): MediaItem {
-        val file = File.createTempFile("audio", ".wav").apply { writeBytes(silentWav()) }
-        return MediaItem.Builder()
-            .setMediaId("talk-audio:1/room/$messageId")
-            .setUri(file.toURI().toString())
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setExtras(Bundle().apply { putString("com.nextcloud.talk.chat.audio.KIND", kind) })
-                    .build()
-            )
-            .build()
-    }
-
-    private fun focusGain() = shadow.lastAudioFocusRequest?.audioFocusRequest?.focusGain
-
     @Test
-    fun `audio file does not take the transient focus`() {
+    fun `audio file played by the chat service uses the audio focus of the player`() {
         val player = servicePlayer(createService())
 
-        player.setMediaItem(chatItem(1, "AUDIO_FILE"))
+        player.setMediaItem(mediaItem(ChatAudioKind.AUDIO_FILE))
         player.prepare()
         player.play()
 
-        assertNotEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, focusGain())
-        assertTrue(player.playWhenReady)
+        // the permanent focus of the player is not visible to the shadow; no transient one may be taken
+        assertEquals(C.AUDIO_CONTENT_TYPE_MUSIC, player.audioAttributes.contentType)
+        assertNull(shadow.lastAudioFocusRequest)
     }
 
     @Test
-    fun `voice message then audio file gives the transient focus back before the player asks for gain`() {
-        val service = createService()
-        val player = servicePlayer(service)
-        // The player asks for its own focus in setAudioAttributes, so what it holds at each refresh() of the
-        // transient focus tells which of the two came first.
-        val contentTypeAtRefresh = mutableListOf<Int>()
-        val focus = mock<PlaybackAudioFocus> {
-            on { refresh() } doAnswer { contentTypeAtRefresh += player.audioAttributes.contentType }
-        }
-        VoiceMessageMediaService::class.java.getDeclaredField("playbackAudioFocus")
-            .apply { isAccessible = true }
-            .set(service, focus)
-        player.setMediaItems(listOf(chatItem(1, "VOICE_MESSAGE"), chatItem(2, "AUDIO_FILE")))
+    fun `voice message then audio file gives the transient focus back and keeps the file playing`() {
+        val player = servicePlayer(createService())
+
+        player.setMediaItems(listOf(mediaItem(ChatAudioKind.VOICE_MESSAGE), mediaItem(ChatAudioKind.AUDIO_FILE, 2)))
         player.prepare()
         player.play()
-        val seekMark = contentTypeAtRefresh.size
+        assertNotNull(shadow.lastAudioFocusRequest)
 
         player.seekToNextMediaItem()
 
-        assertEquals(
-            "the transient focus is checked while the player still has the attributes of the voice message",
-            C.AUDIO_CONTENT_TYPE_SPEECH,
-            contentTypeAtRefresh.drop(seekMark).firstOrNull()
+        assertNotNull(
+            "the transient focus is given back when the audio file starts",
+            shadow.lastAbandonedAudioFocusRequest
         )
+        // The own focus request of the player is not visible to the shadow here (see the audio file test),
+        // so the given-back transient focus and the unbroken playback are the observable outcome.
         assertTrue("the file must not be paused", player.playWhenReady)
     }
 
@@ -153,16 +165,13 @@ class VoiceMessageMediaServiceFocusTest {
     fun `audio file then voice message requests the transient focus`() {
         val player = servicePlayer(createService())
 
-        player.setMediaItems(listOf(chatItem(1, "AUDIO_FILE"), chatItem(2, "VOICE_MESSAGE")))
+        player.setMediaItems(listOf(mediaItem(ChatAudioKind.AUDIO_FILE), mediaItem(ChatAudioKind.VOICE_MESSAGE, 2)))
         player.prepare()
         player.play()
 
         player.seekToNextMediaItem()
 
-        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, focusGain())
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, shadow.lastAudioFocusRequest.audioFocusRequest.focusGain)
         assertTrue(player.playWhenReady)
     }
 }
-
-private const val WAV_SAMPLE_RATE = 8000
-private const val WAV_HEADER_SIZE = 44

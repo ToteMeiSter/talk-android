@@ -6,24 +6,12 @@
  */
 package com.nextcloud.talk.utils
 
-import com.nextcloud.talk.activities.CallActivity
 import com.nextcloud.talk.jobs.CallPushRetryPolicy
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** One dial, 55 seconds, then the call is cancelled: the caller and the callee use the same time. */
+/** The poll of a missed call ends before the ringing notification of the call does. */
 class CallRingTimeTest {
-
-    @Test
-    fun callerGivesUpAfterFiftyFiveSeconds() {
-        assertEquals(55_000L, CallActivity.CALLING_TIMEOUT)
-    }
-
-    @Test
-    fun incomingCallNotificationAndWindowEndAtTheSameTimeAsTheDial() {
-        assertEquals(CallActivity.CALLING_TIMEOUT, NotificationUtils.CALL_NOTIFICATION_TIMEOUT_MS)
-    }
 
     @Test
     fun missedCallPollEndsBeforeTheRingingNotificationDoes() {

@@ -34,7 +34,7 @@ import com.nextcloud.talk.models.domain.ConversationModel
 import com.nextcloud.talk.ui.theme.ViewThemeUtils
 
 // same as splitRatio of main_split_config.xml
-private const val CONVERSATION_PANE_WEIGHT = 0.4f
+internal const val CONVERSATION_PANE_WEIGHT = 0.4f
 
 /**
  * Places [pane] and [chatRoot] side by side with the widths of the activity embedding split.
