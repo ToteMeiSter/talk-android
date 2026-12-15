@@ -89,6 +89,15 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -277,17 +286,7 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
 import androidx.window.embedding.ActivityEmbeddingController
 import androidx.window.embedding.SplitController
 import androidx.window.embedding.SplitController.SplitSupportStatus
@@ -1015,7 +1014,7 @@ class ChatActivity :
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colorResource(R.color.bg_default))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
             // the status bar is drawn over the top inset: it gets the color of the toolbar below it
             Box(
@@ -1102,7 +1101,7 @@ class ChatActivity :
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colorResource(R.color.bg_default))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
             Box(modifier = modifier) {
                 OutOfOfficeView(

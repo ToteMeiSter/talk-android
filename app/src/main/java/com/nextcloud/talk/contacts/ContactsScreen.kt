@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
@@ -35,8 +36,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -184,7 +186,10 @@ private fun Modifier.contentPadding(paddingValues: PaddingValues, isCompact: Boo
  * the list, as on a phone in landscape.
  */
 @Composable
-private fun isCompactHeight(): Boolean = LocalConfiguration.current.screenHeightDp < COMPACT_HEIGHT_DP
+private fun isCompactHeight(): Boolean {
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    return windowHeight < COMPACT_HEIGHT_DP.dp
+}
 
 /**
  * Asks on navigating back whether to save or discard the changed selection. Dismissing the dialog stays on the screen.
@@ -225,11 +230,11 @@ private fun UnsavedSelectionDialog(enabled: Boolean, onSave: () -> Unit, onDisca
 @Composable
 private fun RoomErrorSnackbar(contactsViewModel: ContactsViewModel, snackbarHostState: SnackbarHostState) {
     val roomUiState by contactsViewModel.roomViewState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val errorMessage = stringResource(R.string.nc_common_error_sorry)
     LaunchedEffect(roomUiState) {
         if (roomUiState is ContactsViewModel.RoomUiState.Error) {
             try {
-                snackbarHostState.showSnackbar(context.getString(R.string.nc_common_error_sorry))
+                snackbarHostState.showSnackbar(errorMessage)
             } finally {
                 contactsViewModel.clearRoomState()
             }
@@ -266,7 +271,7 @@ private fun ContactsContent(
     val isAddParticipants by contactsViewModel.isAddParticipantsView.collectAsStateWithLifecycle()
     val isCompact = isAddParticipants && isCompactHeight()
 
-    Column(Modifier.background(colorResource(id = R.color.bg_default)).then(modifier)) {
+    Column(Modifier.background(MaterialTheme.colorScheme.surface).then(modifier)) {
         if (isAddParticipants && !isCompact) {
             ParticipantSearchField(
                 initialQuery = searchQuery,
