@@ -229,3 +229,22 @@ class ForwardPlanTest {
         assertEquals("From Bob\nlook", forwardedCaption("From Bob", "look"))
     }
 }
+
+/**
+ * The text the editor of the confirmation dialog starts with: the placeholder a file carries instead of a caption
+ * must not appear in the field, any text of the user is shown as it is.
+ */
+class EditorCaptionTest {
+
+    @Test
+    fun `the placeholder of a file without a caption starts as an empty field`() {
+        assertEquals("", editorCaption(FILE_CAPTION_PLACEHOLDER))
+        assertEquals("", editorCaption(""))
+    }
+
+    @Test
+    fun `the text of the user is shown as it is, a placeholder inside it is not cut`() {
+        assertEquals("look", editorCaption("look"))
+        assertEquals("{file}later", editorCaption("{file}later"))
+    }
+}

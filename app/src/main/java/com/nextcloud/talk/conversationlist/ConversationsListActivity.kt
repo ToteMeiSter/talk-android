@@ -75,6 +75,7 @@ import com.nextcloud.talk.chat.audio.ChatAudioPlayer
 import com.nextcloud.talk.chat.audio.ChatAudioSpeeds
 import com.nextcloud.talk.chat.audio.ChatAudioStore
 import com.nextcloud.talk.chat.audio.openMessageIntent
+import com.nextcloud.talk.chat.viewmodels.editorCaption
 import com.nextcloud.talk.contacts.ContactsActivity
 import com.nextcloud.talk.contacts.ContactsViewModel
 import com.nextcloud.talk.conversation.RenameConversationDialogFragment
@@ -2135,7 +2136,9 @@ class ConversationsListActivity : BaseActivity() {
 
         /**
          * The body of the confirmation of a file forward: for every entry a multiline field, named by the file, with
-         * the text that is sent under the file. The note of the forward is shown above the field, outside it: it is
+         * the text that is sent under the file. A file that was sent without a caption starts with an empty field:
+         * the placeholder of its message is not shown ([editorCaption]). The note of the forward is shown above the
+         * field, outside it: it is
          * the attribution the app writes and the user cannot edit or drop it. The user can clear or change the text
          * of the field before confirming; the key of the entry rides in the tag of its field,
          * [PendingFileForward.takeConfirmed] reads the fields by it and rebuilds the caption with the note.
@@ -2164,7 +2167,7 @@ class ConversationsListActivity : BaseActivity() {
                 field.findViewById<TextView>(R.id.forward_file_name).text = entry.remotePath.substringAfterLast('/')
                 field.findViewById<TextView>(R.id.forward_file_note).text = entry.note
                 field.findViewById<EditText>(R.id.forward_caption_field).apply {
-                    setText(entry.caption)
+                    setText(editorCaption(entry.caption))
                     tag = key
                 }
                 fields.addView(field)

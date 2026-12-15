@@ -126,6 +126,14 @@ const val FILE_CAPTION_PLACEHOLDER = "{file}"
 fun forwardedCaption(note: String, caption: String): String =
     if (caption.isBlank() || caption == FILE_CAPTION_PLACEHOLDER) note else "$note\n$caption"
 
+/**
+ * The text the editor of the confirmation dialog starts with for the original [caption] of a file: the placeholder a
+ * file carries instead of a caption starts as an empty field, any other text - including one that only contains the
+ * placeholder - is shown as it is. Only the exact placeholder is normalized, never a part of the text of the user,
+ * and the [note] of the forward is untouched: it lives outside the field.
+ */
+fun editorCaption(caption: String): String = if (caption == FILE_CAPTION_PLACEHOLDER) "" else caption
+
 /** Whether a message with [messageId] can be selected. Pending messages have a negative id until the server answers. */
 fun isSelectableMessageId(messageId: Int): Boolean = messageId > 0
 

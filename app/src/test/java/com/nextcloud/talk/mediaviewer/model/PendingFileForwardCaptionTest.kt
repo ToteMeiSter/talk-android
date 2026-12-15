@@ -6,6 +6,7 @@
  */
 package com.nextcloud.talk.mediaviewer.model
 
+import com.nextcloud.talk.chat.viewmodels.editorCaption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -112,5 +113,18 @@ class PendingFileForwardCaptionTest {
         val confirmed = PendingFileForward.takeConfirmed(listOf(key), emptyMap())
 
         assertEquals("Forwarded from Ada\nhow it looks", confirmed.single().caption)
+    }
+
+    @Test
+    fun `a text typed into the empty field of a file without a caption arrives without the placeholder`() {
+        // a file sent without a caption starts with an empty field: the placeholder of the entry is not shown
+        val shown = editorCaption("{file}")
+        // the user types after what the field shows; the sent caption must not carry the placeholder
+        val key = PendingFileForward.put(entry("{file}"))
+        val captions = mapOf(key to "${shown}typed later")
+
+        val confirmed = PendingFileForward.takeConfirmed(listOf(key), captions)
+
+        assertEquals("Forwarded from Ada\ntyped later", confirmed.single().caption)
     }
 }
