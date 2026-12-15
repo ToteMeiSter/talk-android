@@ -20,6 +20,12 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -33,6 +39,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.children
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -1239,18 +1246,18 @@ class ConversationsListActivity : BaseActivity() {
             ),
             conversation.displayName
         )
-        val names = entries.joinToString("\n") { it!!.remotePath.substringAfterLast('/') }
-        val message = if (textCount > 0) {
-            names + "\n" + resources.getString(R.string.nc_forward_confirm_text_count, textCount)
-        } else {
-            names
-        }
+        // the caption of every file can be cleared or changed before the files are confirmed
+        val content = forwardCaptionFields(this, keys.zip(entries.map { it!! }), textCount)
         val dialogBuilder = MaterialAlertDialogBuilder(this)
             .setTitle(title)
-            .setMessage(message)
+            .setView(content)
             .setPositiveButton(R.string.nc_yes) { _, _ ->
                 // taken only now: until then a rotation (which drops the dialog) must not lose the files
-                val confirmed = keys.mapNotNull { PendingFileForward.take(it) }
+                val captions = content.findViewById<LinearLayout>(R.id.forward_captions)
+                    .children
+                    .mapNotNull { it.findViewById<EditText>(R.id.forward_caption_field) }
+                    .associate { it.tag as String to it.text.toString() }
+                val confirmed = PendingFileForward.takeConfirmed(keys, captions)
                 if (confirmed.isEmpty()) {
                     return@setPositiveButton
                 }
@@ -1274,8 +1281,7 @@ class ConversationsListActivity : BaseActivity() {
         entry: PendingFileForward.Entry,
         queueName: String
     ) {
-        val caption = entry.caption
-        val metaData = if (caption.isNotEmpty()) Gson().toJson(mapOf("caption" to caption)) else null
+        val metaData = forwardedMetaData(entry.caption)
         val attachmentFolder = currentUser.capabilities?.spreedCapability
             ?.let { CapabilitiesUtil.getAttachmentFolder(it) }
         val copySource = attachmentFolder
@@ -2126,6 +2132,43 @@ class ConversationsListActivity : BaseActivity() {
                 createAccountSwitchIntent(context, userId),
                 screen.putExtra(BundleKeys.KEY_TOP_OF_NEW_BACK_STACK, true)
             )
+
+        /**
+         * The body of the confirmation of a file forward: for every entry a multiline field, named by the file,
+         * with the text that is sent under the file. The user can clear or change the text before confirming; the
+         * key of the entry rides in the tag of its field, [PendingFileForward.takeConfirmed] reads the fields by it.
+         * [textsCount] is the number of forwarded text messages, which are sent as they are and have no field.
+         */
+        fun forwardCaptionFields(
+            context: Context,
+            entries: List<Pair<String, PendingFileForward.Entry>>,
+            textsCount: Int
+        ): View {
+            val content = LayoutInflater.from(context)
+                .inflate(R.layout.dialog_forward_file_captions, null) as ViewGroup
+            val fields = content.findViewById<LinearLayout>(R.id.forward_captions)
+            if (textsCount > 0) {
+                fields.findViewById<TextView>(R.id.forward_text_count).apply {
+                    text = context.getString(R.string.nc_forward_confirm_text_count, textsCount)
+                    visibility = View.VISIBLE
+                }
+            }
+            entries.forEach { (key, entry) ->
+                val field = LayoutInflater.from(context)
+                    .inflate(R.layout.item_forward_file_caption, fields, false)
+                field.findViewById<TextView>(R.id.forward_file_name).text = entry.remotePath.substringAfterLast('/')
+                field.findViewById<EditText>(R.id.forward_caption_field).apply {
+                    setText(entry.caption)
+                    tag = key
+                }
+                fields.addView(field)
+            }
+            return content
+        }
+
+        /** The meta data that sends [caption] under a forwarded file, null when the file is sent without a text. */
+        fun forwardedMetaData(caption: String): String? =
+            if (caption.isNotEmpty()) Gson().toJson(mapOf("caption" to caption)) else null
 
         /** Like [createBackStack], for the chat [roomToken] of [userId] with [extras]. */
         fun createChatBackStack(

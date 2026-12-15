@@ -45,4 +45,15 @@ object PendingFileForward {
 
     /** Reads the entry and removes it, so that a key works once. */
     fun take(key: String?): Entry? = key?.let { entries.remove(it) }
+
+    /**
+     * Reads the entries of [keys] and removes them, like [take] for every key once. [captions] carries the text the
+     * user confirmed in the dialog of the forwarding, by the same keys as the entries: it becomes the caption that is
+     * sent under the file, also an empty text (the file is forwarded without a caption). A key without a text keeps
+     * the caption of its entry.
+     */
+    fun takeConfirmed(keys: List<String>, captions: Map<String, String>): List<Entry> =
+        keys.mapNotNull { key ->
+            take(key)?.let { entry -> captions[key]?.let { caption -> entry.copy(caption = caption) } ?: entry }
+        }
 }
