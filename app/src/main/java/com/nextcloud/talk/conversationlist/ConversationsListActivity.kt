@@ -2134,9 +2134,11 @@ class ConversationsListActivity : BaseActivity() {
             )
 
         /**
-         * The body of the confirmation of a file forward: for every entry a multiline field, named by the file,
-         * with the text that is sent under the file. The user can clear or change the text before confirming; the
-         * key of the entry rides in the tag of its field, [PendingFileForward.takeConfirmed] reads the fields by it.
+         * The body of the confirmation of a file forward: for every entry a multiline field, named by the file, with
+         * the text that is sent under the file. The note of the forward is shown above the field, outside it: it is
+         * the attribution the app writes and the user cannot edit or drop it. The user can clear or change the text
+         * of the field before confirming; the key of the entry rides in the tag of its field,
+         * [PendingFileForward.takeConfirmed] reads the fields by it and rebuilds the caption with the note.
          * [textsCount] is the number of forwarded text messages, which are sent as they are and have no field.
          */
         // InflateParams: the content view is handed to AlertDialog.setView, so there is
@@ -2160,6 +2162,7 @@ class ConversationsListActivity : BaseActivity() {
                 val field = LayoutInflater.from(context)
                     .inflate(R.layout.item_forward_file_caption, fields, false)
                 field.findViewById<TextView>(R.id.forward_file_name).text = entry.remotePath.substringAfterLast('/')
+                field.findViewById<TextView>(R.id.forward_file_note).text = entry.note
                 field.findViewById<EditText>(R.id.forward_caption_field).apply {
                     setText(entry.caption)
                     tag = key

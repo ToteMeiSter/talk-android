@@ -17,6 +17,13 @@
         android:layout_height="wrap_content"
         android:textStyle="bold" />
 
+    <TextView
+        android:id="@+id/forward_file_note"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="12sp"
+        android:textStyle="bold|italic" />
+
     <EditText
         android:id="@+id/forward_caption_field"
         android:layout_width="match_parent"

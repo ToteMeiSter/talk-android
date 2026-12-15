@@ -167,7 +167,6 @@ import com.nextcloud.talk.chat.viewmodels.ChatViewModel
 import com.nextcloud.talk.chat.viewmodels.ForwardOutcome
 import com.nextcloud.talk.chat.viewmodels.MessageInputViewModel
 import com.nextcloud.talk.chat.viewmodels.SelectionLimit
-import com.nextcloud.talk.chat.viewmodels.forwardedCaption
 import com.nextcloud.talk.chat.viewmodels.forwardedText
 import com.nextcloud.talk.chat.viewmodels.planForward
 import com.nextcloud.talk.conversationinfo.ConversationInfoActivity
@@ -4525,10 +4524,8 @@ class ChatActivity :
         return PendingFileForward.Entry(
             userId = conversationUserId,
             remotePath = remoteSharePath(path),
-            caption = forwardedCaption(
-                forwardedFromNote(message),
-                message.message?.takeIf { it != "{file}" }.orEmpty()
-            ),
+            note = forwardedFromNote(message),
+            caption = message.message.orEmpty(),
             fileId = params.id,
             fileName = params.name,
             fileSize = params.size ?: -1L,
