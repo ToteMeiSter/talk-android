@@ -2139,6 +2139,9 @@ class ConversationsListActivity : BaseActivity() {
          * key of the entry rides in the tag of its field, [PendingFileForward.takeConfirmed] reads the fields by it.
          * [textsCount] is the number of forwarded text messages, which are sent as they are and have no field.
          */
+        // InflateParams: the content view is handed to AlertDialog.setView, so there is
+        // no parent view to inflate into - the dialog provides the layout params.
+        @SuppressLint("InflateParams")
         fun forwardCaptionFields(
             context: Context,
             entries: List<Pair<String, PendingFileForward.Entry>>,

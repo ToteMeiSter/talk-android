@@ -21,7 +21,7 @@
         android:id="@+id/forward_caption_field"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="top"
+        android:gravity="top|start"
         android:hint="@string/nc_forward_caption_hint"
         android:importantForAutofill="no"
         android:inputType="textMultiLine|textCapSentences"
