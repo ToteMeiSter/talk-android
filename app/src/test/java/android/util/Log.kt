@@ -86,6 +86,7 @@ object Log {
     fun getStackTraceString(tr: Throwable?): String = tr?.toString().orEmpty()
 
     @JvmStatic
+    @Suppress("MagicNumber") // приоритеты android.util.Log — фиксированные значения фреймворка
     fun println(priority: Int, tag: String, msg: String): Int {
         val level = when (priority) {
             2 -> "VERBOSE"
