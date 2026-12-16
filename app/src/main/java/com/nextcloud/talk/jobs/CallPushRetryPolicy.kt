@@ -6,9 +6,6 @@
  */
 package com.nextcloud.talk.jobs
 
-import io.reactivex.Observable
-import io.reactivex.ObservableTransformer
-import io.reactivex.Scheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -17,7 +14,6 @@ import retrofit2.HttpException
 import java.io.IOException
 import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateException
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLPeerUnverifiedException
 
@@ -29,23 +25,11 @@ object CallPushRetryPolicy {
     /** How long the room lookup of a call push is retried before the call is dropped. */
     const val ROOM_FETCH_WINDOW_MS = 45_000L
 
-    /**
-     * Absolute bound of the participants poll, retries after errors included. It ends before the ringing
-     * notification does ([com.nextcloud.talk.utils.NotificationUtils.CALL_NOTIFICATION_TIMEOUT_MS], 55 s), so a call
-     * nobody answered is still reported as missed.
-     */
-    const val POLL_WINDOW_MS = 50_000L
-
     const val RETRY_DELAY_MS = 3_000L
 
     /** One attempt is cut off early: after Doze a pooled connection may be dead and only time out much later. */
     const val ATTEMPT_TIMEOUT_MS = 10_000L
 
-    /** One participants poll request; with [POLL_WINDOW_MS] this bounds the whole poll to about 60 s. */
-    const val POLL_REQUEST_TIMEOUT_MS = 10_000L
-
-    private const val POLL_INTERVAL_MS = 5_000L
-    private const val POLL_MAX_REPEATS = 12L
     private const val MAX_CAUSE_DEPTH = 8
 
     private const val HTTP_REQUEST_TIMEOUT = 408
@@ -85,28 +69,6 @@ object CallPushRetryPolicy {
 
     fun shouldRetry(e: Throwable, elapsedMs: Long, windowMs: Long): Boolean = elapsedMs < windowMs && isTransient(e)
 
-    /** Outcome of the participants poll that ended with an error. */
-    enum class PollFailureOutcome {
-        /** Keep the notification and poll again. */
-        RETRY,
-
-        /** Window used up without confirmation that the call ended: stop ringing, report it as missed. */
-        WINDOW_EXHAUSTED,
-
-        /** Permanent error (room gone, no access): stop ringing, call state unknown, no "missed call". */
-        DROP_SILENTLY
-    }
-
-    fun pollFailureOutcome(e: Throwable, elapsedMs: Long): PollFailureOutcome =
-        when {
-            !isTransient(e) -> PollFailureOutcome.DROP_SILENTLY
-            elapsedMs < POLL_WINDOW_MS -> PollFailureOutcome.RETRY
-            else -> PollFailureOutcome.WINDOW_EXHAUSTED
-        }
-
-    /** Raised into the poll when the user already dismissed the call: stop asking the server. */
-    class CallNotificationGoneException : RuntimeException("call notification is no longer visible")
-
     /**
      * Loads the room of a call push, retrying transient failures inside [ROOM_FETCH_WINDOW_MS]. Every attempt is
      * limited to [ATTEMPT_TIMEOUT_MS]; an attempt timeout is a transient failure while window is left.
@@ -136,40 +98,4 @@ object CallPushRetryPolicy {
         }
         return null
     }
-
-    /**
-     * Tail of the participants poll. A failed or hanging request is retried while the call is still shown and
-     * [POLL_WINDOW_MS] is not used up; the retry does not use up the repeat counter. Successful polls repeat every
-     * 5 s up to 12 times (at most the window) while [shouldKeepPolling] holds and the window lasts. The stream
-     * completes on the window's
-     * end and fails with the last error otherwise: classify it with [pollFailureOutcome].
-     */
-    fun <T : Any> pollTransformer(
-        elapsedMs: () -> Long,
-        isCallVisible: () -> Boolean,
-        shouldKeepPolling: () -> Boolean,
-        scheduler: Scheduler,
-        onRetry: (Throwable) -> Unit = {}
-    ): ObservableTransformer<T, T> =
-        ObservableTransformer { upstream ->
-            upstream
-                .timeout(POLL_REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS, scheduler)
-                .retryWhen { errors ->
-                    errors.flatMap { e ->
-                        when {
-                            !isCallVisible() -> Observable.error(CallNotificationGoneException())
-                            pollFailureOutcome(e, elapsedMs()) == PollFailureOutcome.RETRY -> {
-                                onRetry(e)
-                                Observable.timer(RETRY_DELAY_MS, TimeUnit.MILLISECONDS, scheduler)
-                            }
-                            else -> Observable.error(e)
-                        }
-                    }
-                }
-                .repeatWhen { completed ->
-                    completed.zipWith(Observable.rangeLong(1, POLL_MAX_REPEATS)) { _, i -> i }
-                        .flatMap { Observable.timer(POLL_INTERVAL_MS, TimeUnit.MILLISECONDS, scheduler) }
-                        .takeWhile { shouldKeepPolling() && elapsedMs() < POLL_WINDOW_MS }
-                }
-        }
 }

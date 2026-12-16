@@ -23,6 +23,7 @@ import com.nextcloud.talk.utils.ParticipantPermissions
 import com.nextcloud.talk.utils.message.SendMessageUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -130,6 +131,13 @@ abstract class ChatViewModelUploadTestBase {
         Robolectric.buildContentProvider(SlowProvider::class.java).create(AUTHORITY)
         // ChatViewModel's init combines the running uploads with this flow; a plain mock would return null.
         whenever(chatRepository.getUploadPlaceholders(any())).thenReturn(flowOf(emptyMap()))
+        // The init also collects these repository flows. A plain mock returns null for them and the
+        // flow operators only fail when the launched collector runs, so each test crashes its main
+        // thread with an NPE that runTest of a later class reports as UncaughtExceptionsBeforeTest.
+        whenever(chatRepository.roomRefreshFlow).thenReturn(emptyFlow())
+        whenever(chatRepository.incomingMessageFlow).thenReturn(emptyFlow())
+        whenever(chatRepository.incomingThreadMessageFlow).thenReturn(emptyFlow())
+        whenever(chatRepository.lastCommonReadFlow).thenReturn(emptyFlow())
         runBlocking {
             whenever(chatRepository.addUploadPlaceholderMessage(any(), any(), any(), anyOrNull(), any(), any()))
                 .thenAnswer {

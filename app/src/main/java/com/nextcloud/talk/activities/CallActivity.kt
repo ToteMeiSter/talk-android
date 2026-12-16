@@ -2483,8 +2483,8 @@ class CallActivity : CallBaseActivity() {
         if (uiState.isLeaving) {
             return
         }
-        if (webSocketCommunicationEvent.getHashMap() != null) {
-            when (webSocketCommunicationEvent.getType()) {
+        if (webSocketCommunicationEvent.hashMap != null) {
+            when (webSocketCommunicationEvent.type) {
                 "hello" -> {
                     Log.d(TAG, "onMessageEvent 'hello'")
 
@@ -2497,7 +2497,7 @@ class CallActivity : CallBaseActivity() {
 
                     messageSender = createMessageSender()
 
-                    val newSession = !webSocketCommunicationEvent.getHashMap()!!.containsKey("oldResumeId")
+                    val newSession = !webSocketCommunicationEvent.hashMap.containsKey("oldResumeId")
                     if (newSession && CallRecoveryPolicy.giveUpApplies(uiState.status)) {
                         if (uiState.status === CallStatus.RECONNECTING) {
                             // alone in the call the user stays in it, as in a rejoin after an ICE failure
@@ -2540,7 +2540,7 @@ class CallActivity : CallBaseActivity() {
                         return
                     }
                     startSendingNick()
-                    if (webSocketCommunicationEvent.getHashMap()!!["roomToken"] == state.roomToken) {
+                    if (webSocketCommunicationEvent.hashMap["roomToken"] == state.roomToken) {
                         if (state.status === CallStatus.IN_CONVERSATION) {
                             Log.d(
                                 TAG,
@@ -2571,8 +2571,8 @@ class CallActivity : CallBaseActivity() {
 
                 "recordingStatus" -> {
                     Log.d(TAG, "onMessageEvent 'recordingStatus'")
-                    if (webSocketCommunicationEvent.getHashMap()!!.containsKey(KEY_RECORDING_STATE)) {
-                        val recordingStateString = webSocketCommunicationEvent.getHashMap()!![KEY_RECORDING_STATE]
+                    if (webSocketCommunicationEvent.hashMap.containsKey(KEY_RECORDING_STATE)) {
+                        val recordingStateString = webSocketCommunicationEvent.hashMap[KEY_RECORDING_STATE]
                         if (recordingStateString != null) {
                             runOnUiThread { callRecordingViewModel!!.setRecordingState(recordingStateString.toInt()) }
                         }
@@ -2867,7 +2867,14 @@ class CallActivity : CallBaseActivity() {
         val all = peersToConnect(joined, updated, unchanged, currentSessionId, callViewModel::doesParticipantExist)
         handleJoinedCallParticipantsChanged(selfParticipant, all, currentSessionId)
 
-        if (othersInCall && uiState.status !== CallStatus.IN_CONVERSATION) {
+        // Must consider everyone currently in the call, not only the participants that joined with this update.
+        // Otherwise any update without joins (e.g. a participant toggling audio/video) resets it to false.
+        othersInCall = participantsInCall.any { it.sessionId != currentSessionId && it.inCall != 0L }
+
+        // Only transition when someone else actually joined, so that mere updates (e.g. audio/video toggles) can not
+        // switch the status to IN_CONVERSATION while the call is being re-established.
+        val othersJoined = joined.any { it.sessionId != currentSessionId }
+        if (othersJoined && uiState.status !== CallStatus.IN_CONVERSATION) {
             callForegroundService?.transitionCallStatus(CallStatus.IN_CONVERSATION)
         }
         removeSessions(left)
@@ -2897,7 +2904,6 @@ class CallActivity : CallBaseActivity() {
         joined: Collection<ParticipantDto>,
         currentSessionId: String?
     ) {
-        var selfJoined = false
         val selfParticipantHasAudioOrVideo = participantInCallFlagsHaveAudioOrVideo(selfParticipant)
         for (participant in joined) {
             if (uiState.isLeaving) {
@@ -2909,7 +2915,6 @@ class CallActivity : CallBaseActivity() {
                 continue
             }
             if (sessionId == currentSessionId) {
-                selfJoined = true
                 continue
             }
             val participantHasAudioOrVideo = participantInCallFlagsHaveAudioOrVideo(participant)
@@ -2962,11 +2967,6 @@ class CallActivity : CallBaseActivity() {
                 )
                 clearPeerConnectionUnlessSetUp(sessionId)
             }
-        }
-        othersInCall = if (selfJoined) {
-            joined.size > 1
-        } else {
-            joined.isNotEmpty()
         }
     }
 

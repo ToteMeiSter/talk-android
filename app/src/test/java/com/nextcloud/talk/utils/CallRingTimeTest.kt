@@ -6,7 +6,7 @@
  */
 package com.nextcloud.talk.utils
 
-import com.nextcloud.talk.jobs.CallPushRetryPolicy
+import com.nextcloud.talk.call.IncomingCallRingWatcher
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,6 +15,8 @@ class CallRingTimeTest {
 
     @Test
     fun missedCallPollEndsBeforeTheRingingNotificationDoes() {
-        assertTrue(CallPushRetryPolicy.POLL_WINDOW_MS < NotificationUtils.CALL_NOTIFICATION_TIMEOUT_MS)
+        assertTrue(
+            IncomingCallRingWatcher.MAX_RING_TIME_MILLIS < NotificationUtils.CALL_NOTIFICATION_TIMEOUT_MS
+        )
     }
 }

@@ -35,10 +35,12 @@ import com.nextcloud.talk.models.domain.ConversationModel
 import com.nextcloud.talk.models.json.capabilities.CapabilitiesDto
 import com.nextcloud.talk.models.json.capabilities.SpreedCapabilityDto
 import com.nextcloud.talk.models.json.conversations.ConversationEnums
+import com.nextcloud.talk.call.RingingCallRegistry
 import com.nextcloud.talk.users.UserManager
 import com.nextcloud.talk.utils.NotificationUtils
 import com.nextcloud.talk.utils.bundle.BundleKeys
 import com.nextcloud.talk.utils.preferences.AppPreferences
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -106,6 +108,8 @@ class NotificationWorkerCallTelecomTest {
     private val appPreferences: AppPreferences = mock()
     private val userManager: UserManager = mock()
     private val conversationsDao: ConversationsDao = mock()
+    private val ringingCallRegistry = RingingCallRegistry()
+    private val appScope = CoroutineScope(UnconfinedTestDispatcher())
     private val chatNetwork: ChatNetworkDataSource = mock {
         on { getRoom(any(), any()) } doSuspendableAnswer { room }
     }
@@ -516,6 +520,8 @@ class NotificationWorkerCallTelecomTest {
                     chatNetworkDataSource = chatNetwork
                     this.retrofit = retrofit
                     okHttpClient = client
+                    this.appScope = this@NotificationWorkerCallTelecomTest.appScope
+                    ringingCallRegistry = this@NotificationWorkerCallTelecomTest.ringingCallRegistry
                 }
                 Unit
             }

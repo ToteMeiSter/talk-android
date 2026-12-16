@@ -6,9 +6,6 @@
  */
 package com.nextcloud.talk.jobs
 
-import com.nextcloud.talk.jobs.CallPushRetryPolicy.PollFailureOutcome
-import io.reactivex.Observable
-import io.reactivex.schedulers.TestScheduler
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -25,7 +22,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateException
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
@@ -84,29 +80,6 @@ class CallPushRetryPolicyTest {
         assertTrue(CallPushRetryPolicy.shouldRetry(e, 44_999, CallPushRetryPolicy.ROOM_FETCH_WINDOW_MS))
         assertFalse(CallPushRetryPolicy.shouldRetry(e, 45_000, CallPushRetryPolicy.ROOM_FETCH_WINDOW_MS))
         assertFalse(CallPushRetryPolicy.shouldRetry(http(404), 0, CallPushRetryPolicy.ROOM_FETCH_WINDOW_MS))
-    }
-
-    @Test
-    fun firstPollNetworkErrorKeepsTheCall() {
-        assertEquals(PollFailureOutcome.RETRY, CallPushRetryPolicy.pollFailureOutcome(UnknownHostException(), 0))
-        assertEquals(
-            PollFailureOutcome.RETRY,
-            CallPushRetryPolicy.pollFailureOutcome(SSLException("Read error"), CallPushRetryPolicy.POLL_WINDOW_MS - 1)
-        )
-    }
-
-    @Test
-    fun exhaustedWindowIsReportedAsMissed() {
-        assertEquals(
-            PollFailureOutcome.WINDOW_EXHAUSTED,
-            CallPushRetryPolicy.pollFailureOutcome(UnknownHostException(), CallPushRetryPolicy.POLL_WINDOW_MS)
-        )
-    }
-
-    @Test
-    fun permanentPollErrorDropsSilentlyWithoutMissedCall() {
-        assertEquals(PollFailureOutcome.DROP_SILENTLY, CallPushRetryPolicy.pollFailureOutcome(http(404), 0))
-        assertEquals(PollFailureOutcome.DROP_SILENTLY, CallPushRetryPolicy.pollFailureOutcome(http(403), 100_000))
     }
 
     // ---- room fetch loop, virtual time ----
@@ -209,121 +182,4 @@ class CallPushRetryPolicyTest {
             assertNull(room)
             assertEquals(1, calls)
         }
-
-    // ---- poll transformer, TestScheduler ----
-
-    private class PollRun(
-        val scheduler: TestScheduler = TestScheduler(),
-        var subscriptions: Int = 0,
-        var visible: Boolean = true
-    ) {
-        val values = mutableListOf<Int>()
-        var error: Throwable? = null
-        var completed = false
-
-        fun start(source: (Int) -> Observable<Int>) {
-            Observable.defer { source(++subscriptions) }
-                .compose(
-                    CallPushRetryPolicy.pollTransformer<Int>(
-                        elapsedMs = { scheduler.now(TimeUnit.MILLISECONDS) },
-                        isCallVisible = { visible },
-                        shouldKeepPolling = { true },
-                        scheduler = scheduler
-                    )
-                )
-                .subscribe({ values.add(it) }, { error = it }, { completed = true })
-        }
-
-        fun advanceTo(ms: Long) = scheduler.advanceTimeTo(ms, TimeUnit.MILLISECONDS)
-    }
-
-    @Test
-    fun pollErrorAtStartIsRetriedAfterThreeSecondsWithoutFailing() {
-        val run = PollRun()
-        run.start { n -> if (n == 1) Observable.error(UnknownHostException()) else Observable.just(n) }
-        run.advanceTo(0)
-        assertEquals(1, run.subscriptions)
-        assertEquals(null, run.error)
-        run.advanceTo(2_999)
-        assertEquals(1, run.subscriptions)
-        run.advanceTo(3_000)
-        assertEquals(2, run.subscriptions)
-        assertEquals(listOf(2), run.values.take(1))
-        assertEquals(null, run.error)
-    }
-
-    @Test
-    fun pollRetryDoesNotUseUpTheRepeatCounter() {
-        val run = PollRun()
-        // failed subscriptions must not take repeats away: the success polling still runs to the window
-        run.start { n -> if (n <= 2) Observable.error(UnknownHostException()) else Observable.just(n) }
-        run.advanceTo(100_000)
-        assertTrue(run.completed)
-        assertEquals(null, run.error)
-        assertTrue(run.values.size >= 8)
-    }
-
-    @Test
-    fun persistentPollErrorEndsAtWindowAsExhausted() {
-        val run = PollRun()
-        run.start { Observable.error(UnknownHostException()) }
-        run.advanceTo(CallPushRetryPolicy.POLL_WINDOW_MS - 1)
-        assertEquals(null, run.error)
-        // the last retry is started inside the window and fails after it
-        run.advanceTo(CallPushRetryPolicy.POLL_WINDOW_MS + CallPushRetryPolicy.RETRY_DELAY_MS)
-        val e = run.error!!
-        assertEquals(
-            CallPushRetryPolicy.PollFailureOutcome.WINDOW_EXHAUSTED,
-            CallPushRetryPolicy.pollFailureOutcome(e, run.scheduler.now(TimeUnit.MILLISECONDS))
-        )
-    }
-
-    @Test
-    fun permanentPollErrorFailsAtOnce() {
-        val run = PollRun()
-        run.start { Observable.error(http(404)) }
-        run.advanceTo(0)
-        assertEquals(1, run.subscriptions)
-        assertEquals(
-            CallPushRetryPolicy.PollFailureOutcome.DROP_SILENTLY,
-            CallPushRetryPolicy.pollFailureOutcome(run.error!!, 0)
-        )
-    }
-
-    @Test
-    fun hangingPollRequestTimesOutAndIsRetried() {
-        val run = PollRun()
-        run.start { n -> if (n == 1) Observable.never() else Observable.just(n) }
-        run.advanceTo(9_999)
-        assertEquals(1, run.subscriptions)
-        run.advanceTo(13_000)
-        assertEquals(2, run.subscriptions)
-        assertEquals(null, run.error)
-    }
-
-    @Test
-    fun successfulPollingStopsAtWindow() {
-        val run = PollRun()
-        run.start { n -> Observable.just(n) }
-        run.advanceTo(200_000)
-        assertTrue(run.completed)
-        // polls every 5 s, nothing after the 50 s window
-        assertTrue(run.values.size in 10..11)
-    }
-
-    @Test
-    fun retriesStopWhenCallNotificationIsGone() {
-        val run = PollRun()
-        run.start { Observable.error(UnknownHostException()) }
-        run.advanceTo(0)
-        run.visible = false
-        run.advanceTo(3_000)
-        // the second poll still ran, its failure is not retried any more
-        assertEquals(2, run.subscriptions)
-        assertTrue(run.error is CallPushRetryPolicy.CallNotificationGoneException)
-        assertEquals(
-            CallPushRetryPolicy.PollFailureOutcome.DROP_SILENTLY,
-            CallPushRetryPolicy.pollFailureOutcome(run.error!!, 3_000)
-        )
-    }
 }
