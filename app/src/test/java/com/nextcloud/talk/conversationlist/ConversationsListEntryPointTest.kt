@@ -13,6 +13,7 @@ import com.nextcloud.talk.conversationlist.ConversationsListActivity.Companion.i
 import com.nextcloud.talk.conversationlist.ConversationsListActivity.Companion.isShareOfOtherApp
 import com.nextcloud.talk.conversationlist.ConversationsListActivity.Companion.isViewOfOtherApp
 import com.nextcloud.talk.conversationlist.ConversationsListActivity.Companion.removeExtrasOfApp
+import com.nextcloud.talk.chat.ChatActivity
 import com.nextcloud.talk.utils.AppTasks
 import com.nextcloud.talk.utils.InternalEntryPoint
 import com.nextcloud.talk.utils.bundle.BundleKeys
@@ -69,6 +70,20 @@ class ConversationsListEntryPointTest {
     // started like by another app, with the activity itself and not its internal entry point
     private fun intentOfOtherApp(action: String) =
         Intent(action).setClass(context, ConversationsListActivity::class.java)
+
+    @Test
+    fun `the intent of a file forward keeps its forwarding extras`() {
+        val intent =
+            ChatActivity.forwardFileIntent(context, userId = 1L, fileKey = "fileKey", sourceRoomToken = "efgh5678")
+
+        // the list strips what it cannot trust as soon as it is created
+        removeExtrasOfApp(intent)
+
+        assertTrue(intent.getBooleanExtra(BundleKeys.KEY_FORWARD_MSG_FLAG, false))
+        assertEquals("fileKey", intent.getStringExtra(BundleKeys.KEY_FORWARD_FILE_KEY))
+        assertEquals("efgh5678", intent.getStringExtra(BundleKeys.KEY_FORWARD_HIDE_SOURCE_ROOM))
+        assertEquals(1L, intent.getLongExtra(BundleKeys.KEY_INTERNAL_USER_ID, 0L))
+    }
 
     @Test
     fun `a share of another app is taken through ShareActivity`() {

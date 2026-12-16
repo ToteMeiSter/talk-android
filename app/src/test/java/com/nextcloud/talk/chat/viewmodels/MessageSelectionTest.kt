@@ -182,6 +182,11 @@ class ForwardPlanTest {
     }
 
     @Test
+    fun `a caption that is only the file placeholder leaves only the note`() {
+        assertEquals("From Me", forwardedCaption("From Me", "{file}"))
+    }
+
+    @Test
     fun `messages that cannot be forwarded are counted as skipped`() {
         val plan = plan(listOf(message(1, "a"), message(2, "{file}"), message(3, "c"))) { it.jsonMessageId != 2 }
 
@@ -220,6 +225,26 @@ class ForwardPlanTest {
     @Test
     fun `a file caption has the note on the first line, the original caption after it`() {
         assertEquals("From Bob", forwardedCaption("From Bob", ""))
+        assertEquals("From Bob", forwardedCaption("From Bob", "   "))
         assertEquals("From Bob\nlook", forwardedCaption("From Bob", "look"))
+    }
+}
+
+/**
+ * The text the editor of the confirmation dialog starts with: the placeholder a file carries instead of a caption
+ * must not appear in the field, any text of the user is shown as it is.
+ */
+class EditorCaptionTest {
+
+    @Test
+    fun `the placeholder of a file without a caption starts as an empty field`() {
+        assertEquals("", editorCaption(FILE_CAPTION_PLACEHOLDER))
+        assertEquals("", editorCaption(""))
+    }
+
+    @Test
+    fun `the text of the user is shown as it is, a placeholder inside it is not cut`() {
+        assertEquals("look", editorCaption("look"))
+        assertEquals("{file}later", editorCaption("{file}later"))
     }
 }

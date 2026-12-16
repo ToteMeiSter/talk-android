@@ -167,7 +167,6 @@ import com.nextcloud.talk.chat.viewmodels.ChatViewModel
 import com.nextcloud.talk.chat.viewmodels.ForwardOutcome
 import com.nextcloud.talk.chat.viewmodels.MessageInputViewModel
 import com.nextcloud.talk.chat.viewmodels.SelectionLimit
-import com.nextcloud.talk.chat.viewmodels.forwardedCaption
 import com.nextcloud.talk.chat.viewmodels.forwardedText
 import com.nextcloud.talk.chat.viewmodels.planForward
 import com.nextcloud.talk.conversationinfo.ConversationInfoActivity
@@ -4522,10 +4521,8 @@ class ChatActivity :
         return PendingFileForward.Entry(
             userId = conversationUserId,
             remotePath = remoteSharePath(path),
-            caption = forwardedCaption(
-                forwardedFromNote(message),
-                message.message?.takeIf { it != "{file}" }.orEmpty()
-            ),
+            note = forwardedFromNote(message),
+            caption = message.message.orEmpty(),
             fileId = params.id,
             fileName = params.name,
             fileSize = params.size ?: -1L,
@@ -4544,13 +4541,7 @@ class ChatActivity :
             return
         }
         val key = PendingFileForward.put(entry)
-        val intent = Intent(this, ConversationsListActivity::class.java)
-        intent.putExtra(BundleKeys.KEY_FORWARD_MSG_FLAG, true)
-        intent.putExtra(BundleKeys.KEY_FORWARD_FILE_KEY, key)
-        intent.putExtra(BundleKeys.KEY_FORWARD_HIDE_SOURCE_ROOM, roomToken)
-        intent.putExtra(KEY_INTERNAL_USER_ID, conversationUserId)
-        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        startActivity(intent)
+        startActivity(forwardFileIntent(this, conversationUserId, key, roomToken))
         finish()
     }
 
@@ -5263,6 +5254,24 @@ class ChatActivity :
             createIntent(context, userId, roomToken).apply {
                 putExtra(BundleKeys.KEY_MESSAGE_ID, messageId)
                 putExtra(KEY_BACK_RETURNS_TO_CALLER, true)
+            }
+
+        /**
+         * Creates the intent that starts the file forward of [fileKey]: the conversation list opens in forward mode
+         * for the account [userId], hides the source conversation [sourceRoomToken], and the file goes to the
+         * conversation the user picks. The intent goes through the internal entry point of the list, which alone
+         * may set its extras, see [ConversationsListActivity.removeExtrasOfApp].
+         */
+        internal fun forwardFileIntent(
+            context: Context,
+            userId: Long,
+            fileKey: String,
+            sourceRoomToken: String
+        ): Intent =
+            ConversationsListActivity.createInPlaceAccountSwitchIntent(context, userId).apply {
+                putExtra(BundleKeys.KEY_FORWARD_MSG_FLAG, true)
+                putExtra(BundleKeys.KEY_FORWARD_FILE_KEY, fileKey)
+                putExtra(BundleKeys.KEY_FORWARD_HIDE_SOURCE_ROOM, sourceRoomToken)
             }
 
         private const val KEY_BACK_RETURNS_TO_CALLER = "KEY_BACK_RETURNS_TO_CALLER"
