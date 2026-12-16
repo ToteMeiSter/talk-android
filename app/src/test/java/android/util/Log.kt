@@ -84,4 +84,21 @@ object Log {
 
     @JvmStatic
     fun getStackTraceString(tr: Throwable?): String = tr?.toString().orEmpty()
+
+    @JvmStatic
+    fun println(priority: Int, tag: String, msg: String): Int {
+        val level = when (priority) {
+            2 -> "VERBOSE"
+            3 -> "DEBUG"
+            4 -> "INFO"
+            5 -> "WARN"
+            6 -> "ERROR"
+            7 -> "ASSERT"
+            else -> priority.toString()
+        }
+
+        println("$level: $tag: $msg")
+
+        return 1
+    }
 }
