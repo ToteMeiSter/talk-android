@@ -14,6 +14,7 @@ import com.nextcloud.talk.data.database.dao.ChatBlocksDao
 import com.nextcloud.talk.data.database.dao.ChatMessagesDao
 import com.nextcloud.talk.data.database.dao.ConversationsDao
 import com.nextcloud.talk.data.database.model.ConversationEntity
+import com.nextcloud.talk.data.user.model.User
 import com.nextcloud.talk.utils.Undo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -84,8 +85,9 @@ class ConversationListUpdater @Inject constructor(
     /**
      * Runs [block] holding the lock of [accountId] that orders writes of server state. A sync or
      * single room refresh holds it from reading the stored entries through writing its response and
-     * [recordServerWrite], and a catch-up holds it for its write: otherwise a response could be
-     * judged against a state that changes before the response is written.
+     * [recordServerWrite], and a catch-up holds it from [overlapsServerWrite] through its write:
+     * otherwise a response could be judged against a state that changes before the response is
+     * written. Only database work belongs in it. Not reentrant.
      */
     suspend fun <T> withServerWriteLock(accountId: Long, block: suspend () -> T): T =
         serverWriteLocks.getOrPut(accountId) { Mutex() }.withLock { block() }
@@ -215,6 +217,38 @@ class ConversationListUpdater @Inject constructor(
      * Tag assignments applied locally but not yet confirmed by a server response.
      */
     private val pendingTagIds = ConcurrentHashMap<String, List<String>>()
+
+    /**
+     * When a server response was last written to a room's row (or deleted it), as [System.nanoTime].
+     *
+     * The app cannot see when the server computed a response, only when it sent the request. So
+     * the only order it can rely on is: a request sent after a response was written reflects at
+     * least that state. Two requests in flight at the same time can be answered in either order.
+     * Such an answer is still written, the later one wins, and the room is fetched again with
+     * [roomRefetcher]: that request is sent after both answers were written, so it puts the row
+     * right. In memory only, as the clock only orders events inside one process.
+     */
+    private val serverWrittenAt = ConcurrentHashMap<String, Long>()
+
+    /** Fetches a room again; set by the conversations repository, which can make the request. */
+    @Volatile
+    var roomRefetcher: ((User, String) -> Unit)? = null
+
+    /**
+     * Whether a server write to the room landed after the request sent at [requestedAtNanos], so
+     * the order of the two answers is unknown.
+     */
+    fun overlapsServerWrite(internalConversationId: String, requestedAtNanos: Long): Boolean =
+        serverWrittenAt[internalConversationId]?.let { requestedAtNanos - it < 0 } ?: false
+
+    /**
+     * Records a server write of the rows. Called holding [withServerWriteLock], before the write: a
+     * write cancelled after the record only causes a needless refetch, never a missed one.
+     */
+    fun recordServerWrite(internalConversationIds: Collection<String>) {
+        val now = System.nanoTime()
+        internalConversationIds.forEach { serverWrittenAt[it] = now }
+    }
 
     /**
      * The locally written but not yet server-confirmed read marker of the conversation, or null.
@@ -641,10 +675,14 @@ class ConversationListUpdater @Inject constructor(
      * finishing room list sync can neither be overwritten with older data nor interleave with a
      * read-modify-write. It also holds [withServerWriteLock] and records its write as
      * [FieldGroup.PREVIEW], from the start of the request that fetched the message, so a response
-     * requested before that request cannot revert these fields. In turn, a catch-up whose request
-     * was started before the one behind the stored entry is [isSuperseded] and not applied: the
-     * activity guard above cannot see that, as a newer response can have a lower activity, e.g.
-     * after a message was deleted. Thread catch-ups don't describe the room itself and are skipped.
+     * requested before that request cannot revert these fields. A catch-up is applied even when a
+     * newer-requested sync or refresh wrote the entry meanwhile: the later written answer wins,
+     * and the overlap check below fetches the room again, which restores the newer entry.
+     * Thread catch-ups don't describe the room itself and are skipped.
+     *
+     * A response with a lower activity defeats that guard, e.g. a room refresh after the newest
+     * message was deleted. So when another server write of the room landed while the message was
+     * being fetched, the room is fetched again (see [serverWrittenAt]).
      *
      * Unlike [preservePendingLocalState], this path doesn't merge against a server response, so a
      * pending read marker can't be guarded the same way — but the marker is still consulted as the
@@ -664,15 +702,10 @@ class ConversationListUpdater @Inject constructor(
         if (target.threadId != null || !outcome.persistedNewMessages || newestMessage == null) {
             return
         }
-        withServerWriteLock(target.accountId) {
-            val conversation =
-                conversationsDao.getConversationForUser(target.accountId, target.roomToken).first()
-                    ?: return@withServerWriteLock
-            // the message was requested before the request of the stored entry, so the entry is newer
-            if (outcome.newestMessageRequestedAtNanos?.let { isSuperseded(conversation.internalId, it) } == true) {
-                Log.d(TAG, "Skipping a catch-up for room ${target.roomToken}: older than the stored entry")
-                return@withServerWriteLock
-            }
+        val requestedAtNanos = outcome.newestMessageRequestedAtNanos
+        val overlapped = withServerWriteLock(target.accountId) {
+            val conversation = conversationsDao.getConversationForUser(target.accountId, target.roomToken).first()
+                ?: return@withServerWriteLock false
 
             val lastReadMessage = maxOf(
                 conversation.lastReadMessage,
@@ -680,6 +713,10 @@ class ConversationListUpdater @Inject constructor(
             )
             val unreadMessages =
                 deriveUnreadMessagesCount(target.internalConversationId, target.user.userId!!, lastReadMessage)
+            val overlapsOtherWrite = requestedAtNanos == null ||
+                overlapsServerWrite(conversation.internalId, requestedAtNanos)
+            val previousWrite = serverWrittenAt[conversation.internalId]
+            recordServerWrite(listOf(conversation.internalId))
             // the write and its mark are one step even if the caller gives up meanwhile
             val updatedRows = withContext(NonCancellable) {
                 conversationsDao.updateConversationFromCatchUp(
@@ -690,11 +727,15 @@ class ConversationListUpdater @Inject constructor(
                 ).also { rows ->
                     // a response requested before the request of the message can still lack it
                     if (rows > 0) {
-                        outcome.newestMessageRequestedAtNanos?.let {
+                        requestedAtNanos?.let {
                             recordServerWrite(listOf(conversation.internalId), it, FieldGroup.PREVIEW)
                         }
                     }
                 }
+            }
+            if (updatedRows == 0) {
+                // nothing was written, so no other answer has to be ordered against this one
+                restoreWriteMark(conversation.internalId, previousWrite)
             }
             Log.d(
                 TAG,
@@ -702,6 +743,23 @@ class ConversationListUpdater @Inject constructor(
                     "(lastActivity=${newestMessage.timestamp}, unread=$unreadMessages): " +
                     if (updatedRows > 0) "applied" else "skipped, stored state is newer"
             )
+            updatedRows > 0 && overlapsOtherWrite
+        }
+        if (overlapped) {
+            Log.d(TAG, "Catch-up of room ${target.roomToken} overlapped another server write, fetching it again")
+            roomRefetcher?.invoke(target.user, target.roomToken)
+        }
+    }
+
+    /**
+     * Restores the room's write-time mark after a catch-up that wrote no row: without the write,
+     * no other answer has to be ordered against this one.
+     */
+    private fun restoreWriteMark(internalConversationId: String, previousWrite: Long?) {
+        if (previousWrite == null) {
+            serverWrittenAt.remove(internalConversationId)
+        } else {
+            serverWrittenAt[internalConversationId] = previousWrite
         }
     }
 

@@ -111,10 +111,10 @@ class OfflineFirstConversationsRepositoryTest {
         stubStoredConversations()
         whenever(arbitraryStorageManager.getStorageSetting(any(), any(), any()))
             .thenReturn(Maybe.empty())
+        wheneverBlocking { conversationListUpdater.withServerWriteLock<Any?>(any(), any()) }
+            .doSuspendableAnswer { it.getArgument<suspend () -> Any?>(1).invoke() }
         wheneverBlocking { conversationListUpdater.preservePendingLocalState(any(), any(), any(), any()) }
             .thenAnswer { invocation -> invocation.getArgument<List<ConversationEntity>>(1) }
-        wheneverBlocking { conversationListUpdater.withServerWriteLock<Any?>(any(), any()) }
-            .doSuspendableAnswer { invocation -> invocation.getArgument<suspend () -> Any?>(1).invoke() }
 
         repository = OfflineFirstConversationsRepository(
             dao,
@@ -131,6 +131,7 @@ class OfflineFirstConversationsRepositoryTest {
 
     @After
     fun tearDown() {
+        repository.cancelBackgroundWork()
         RxAndroidPlugins.reset()
     }
 

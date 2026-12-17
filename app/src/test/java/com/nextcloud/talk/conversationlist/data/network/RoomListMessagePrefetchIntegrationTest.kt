@@ -105,6 +105,7 @@ class RoomListMessagePrefetchIntegrationTest {
 
     @After
     fun tearDown() {
+        repository.cancelBackgroundWork()
         db.close()
         RxAndroidPlugins.reset()
     }

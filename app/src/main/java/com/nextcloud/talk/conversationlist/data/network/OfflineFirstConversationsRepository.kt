@@ -12,6 +12,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import android.net.ConnectivityManager
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.nextcloud.talk.arbitrarystorage.ArbitraryStorageManager
 import com.nextcloud.talk.chat.data.network.ChatMessageSyncer
 import com.nextcloud.talk.chat.data.network.ChatNetworkDataSource
@@ -38,6 +39,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -45,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -90,8 +94,31 @@ class OfflineFirstConversationsRepository @Inject constructor(
 
     private val scope = CoroutineScope(Dispatchers.IO)
 
+    /**
+     * Cancels all background work of this repository (list syncs, catch-ups and room refetches)
+     * and waits for it to finish.
+     *
+     * Tests must call this before they close the database: the background coroutines run on their
+     * own scope, and a write that is already handed to Room's executor must complete (against the
+     * still-open database) before the test closes the database.
+     */
+    @VisibleForTesting
+    fun cancelBackgroundWork() {
+        val job = scope.coroutineContext[Job]!!
+        job.cancel()
+        runBlocking { job.join() }
+    }
+
     /** One lock per account, held for the whole of a room list sync. See [syncRoomListExclusively]. */
     private val roomListSyncLocks = ConcurrentHashMap<Long, Mutex>()
+
+    /** Rooms being fetched again, mapped to whether another refetch was asked for meanwhile. */
+    private val roomRefetches = ConcurrentHashMap<String, Boolean>()
+
+    init {
+        // the catch-up cannot fetch a room itself
+        conversationListUpdater.roomRefetcher = ::refetchRoom
+    }
 
     sealed interface ConversationResult {
         data class Found(val conversation: ConversationModel) : ConversationResult
@@ -143,33 +170,8 @@ class OfflineFirstConversationsRepository @Inject constructor(
     override fun getRoom(user: User, roomToken: String): Job =
         scope.launch {
             try {
-                val requestedAtNanos = System.nanoTime()
-                val model = chatNetworkDataSource.getRoom(user, roomToken)
-                val existingEntity = dao.getConversationForUser(user.id!!, model.token).first()
-                model.hiddenUpcomingEvent = existingEntity?.hiddenUpcomingEvent
-                _conversationFlow.emit(model)
-                // the entry is read again under the lock: a sync may have written it since
-                conversationListUpdater.withServerWriteLock(user.id!!) {
-                    val previous = dao.getConversationForUser(user.id!!, model.token).first()
-                        ?.let { mapOf(it.internalId to it) }.orEmpty()
-                    val entityList = conversationListUpdater.preservePendingLocalState(
-                        previous,
-                        listOf(model.asEntity()),
-                        requestedAtNanos,
-                        user.userId
-                    )
-                    try {
-                        // the write and its mark are one step even if the caller gives up meanwhile
-                        withContext(NonCancellable) {
-                            dao.upsertConversations(user.id!!, entityList)
-                            conversationListUpdater.recordServerWrite(
-                                entityList.map { it.internalId },
-                                requestedAtNanos
-                            )
-                        }
-                    } catch (e: SQLiteConstraintException) {
-                        Log.w(TAG, "Skipping conversation upsert for removed account ${user.id}", e)
-                    }
+                if (fetchAndStoreRoom(user, roomToken)) {
+                    refetchRoom(user, roomToken)
                 }
             } catch (e: Exception) {
                 // In case network is offline, the call fails, or getRoom can't resolve a supported
@@ -177,6 +179,91 @@ class OfflineFirstConversationsRepository @Inject constructor(
                 fallBackToLocalConversation(user, roomToken, e)
             }
         }
+
+    /**
+     * Fetches [roomToken] and writes it. Returns whether another server write of the room landed
+     * while the request was in flight, so the room has to be fetched again (see
+     * [ConversationListUpdater.overlapsServerWrite]).
+     */
+    private suspend fun fetchAndStoreRoom(user: User, roomToken: String): Boolean {
+        val accountId = user.id!!
+        val requestedAtNanos = System.nanoTime()
+        val model = chatNetworkDataSource.getRoom(user, roomToken)
+        val existingEntity = dao.getConversationForUser(accountId, model.token).first()
+        model.hiddenUpcomingEvent = existingEntity?.hiddenUpcomingEvent
+        _conversationFlow.emit(model)
+        val entity = model.asEntity()
+
+        return conversationListUpdater.withServerWriteLock(accountId) {
+            val overlapped = conversationListUpdater.overlapsServerWrite(entity.internalId, requestedAtNanos)
+            // read again under the lock: another writer may have changed the row since
+            val stored = dao.getConversationForUser(accountId, model.token).first()
+            // a sync deleted the room meanwhile: a stale answer must not bring back a left room
+            if (stored == null && overlapped) return@withServerWriteLock true
+            val entityList = conversationListUpdater.preservePendingLocalState(
+                stored?.let { mapOf(it.internalId to it) }.orEmpty(),
+                listOf(entity),
+                requestedAtNanos,
+                user.userId
+            )
+            conversationListUpdater.recordServerWrite(entityList.map { it.internalId })
+            try {
+                // the write and its mark are one step even if the caller gives up meanwhile
+                withContext(NonCancellable) {
+                    dao.upsertConversations(accountId, entityList)
+                    conversationListUpdater.recordServerWrite(
+                        entityList.map { it.internalId },
+                        requestedAtNanos
+                    )
+                }
+            } catch (e: SQLiteConstraintException) {
+                Log.w(TAG, "Skipping conversation upsert for removed account ${user.id}", e)
+            }
+            overlapped
+        }
+    }
+
+    /**
+     * Fetches [roomToken] again because an answer for it overlapped another server write: sent
+     * after both answers were written, its answer is newer than both. A room already being fetched
+     * again is not fetched twice: the running fetch goes once more instead. If the room cannot be
+     * put right, the next sync is a full one, as a delta sync would not return an unchanged room.
+     */
+    @Suppress("Detekt.TooGenericExceptionCaught")
+    private fun refetchRoom(user: User, roomToken: String) {
+        val accountId = user.id ?: return
+        val key = "$accountId@$roomToken"
+        var alreadyRunning = false
+        roomRefetches.compute(key) { _, running ->
+            alreadyRunning = running != null
+            alreadyRunning
+        }
+        if (alreadyRunning) return
+        Log.d(TAG, "Fetching room $roomToken again, an answer for it overlapped another write")
+        scope.launch {
+            var settled = false
+            try {
+                var attempts = 0
+                while (!settled && attempts < MAX_ROOM_REFETCH_ATTEMPTS) {
+                    attempts++
+                    roomRefetches[key] = false
+                    val overlapped = fetchAndStoreRoom(user, roomToken)
+                    // fails if a writer asked for another refetch meanwhile
+                    settled = !overlapped && roomRefetches.remove(key, false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Fetching room $roomToken again failed", e)
+            } finally {
+                // a cancelled repository must not touch the database anymore
+                if (!settled && isActive) {
+                    roomRefetches.remove(key)
+                    requireFullSync(accountId)
+                }
+            }
+        }
+    }
 
     private suspend fun fallBackToLocalConversation(user: User, roomToken: String, e: Throwable) {
         logger.e(TAG, "Failed to fetch room $roomToken from server", e)
@@ -283,43 +370,39 @@ class OfflineFirstConversationsRepository @Inject constructor(
                 .blockingSingle()
         }
 
-        val conversationsFromSync = roomList.conversations.map {
-            it.asEntity(accountId)
-        }
+        val conversationsFromSync = roomList.conversations.map { it.asEntity(accountId) }
 
+        var overlappingRoomTokens = emptyList<String>()
+        var keptLeftRoom = false
         val previousConversations = conversationListUpdater.withServerWriteLock(accountId) {
-            val stored = dao.getConversationsForUser(accountId).first()
-                .associateBy { it.internalId }
-
-            val serverItems = if (includeStatus) {
-                conversationsFromSync
-            } else {
-                keepCachedStatus(conversationsFromSync, stored)
-            }
-
-            // a conversation that holds state from a later request is not one this response can delete
-            val conversationIdsToDelete = if (roomList.wasDelta) {
-                emptyList()
-            } else {
-                determineLeftConversationIds(stored, conversationsFromSync)
-                    .filter { it in knownBeforeRequest }
-                    .filterNot { conversationListUpdater.hasNewerWrite(it, requestedAtNanos) }
-            }
+            val stored = dao.getConversationsForUser(accountId).first().associateBy { it.internalId }
+            val serverItems =
+                if (includeStatus) conversationsFromSync else keepCachedStatus(conversationsFromSync, stored)
             val mergedItems = conversationListUpdater.preservePendingLocalState(
                 stored,
                 serverItems,
                 requestedAtNanos,
                 user.userId
             )
+            overlappingRoomTokens = overlappingTokens(mergedItems, requestedAtNanos)
+            val leftConversationIds = if (roomList.wasDelta) {
+                emptyList()
+            } else {
+                determineLeftConversationIds(stored, conversationsFromSync).filter { it in knownBeforeRequest }
+            }
+            val (keptLeft, deletable) = splitLeftConversationIds(leftConversationIds, requestedAtNanos)
+            keptLeftRoom = keptLeft.isNotEmpty()
+
+            conversationListUpdater.recordServerWrite(mergedItems.map { it.internalId } + deletable)
             // the write and its mark are one step even if the worker's time budget runs out meanwhile
             withContext(NonCancellable) {
                 dao.syncConversationsForUser(
                     accountId = accountId,
                     serverItems = mergedItems,
-                    conversationIdsToDelete = conversationIdsToDelete
+                    conversationIdsToDelete = deletable
                 )
                 conversationListUpdater.recordServerWrite(
-                    mergedItems.map { it.internalId } + conversationIdsToDelete,
+                    mergedItems.map { it.internalId } + deletable,
                     requestedAtNanos
                 )
             }
@@ -327,8 +410,43 @@ class OfflineFirstConversationsRepository @Inject constructor(
         }
 
         rememberSyncedState(accountId, roomList)
+        refetchOverlappingRooms(user, keptLeftRoom, overlappingRoomTokens)
 
         return getRoomsWithNewMessages(conversationsFromSync, previousConversations)
+    }
+
+    /** The tokens of the rooms whose server write landed while the sync's request was in flight. */
+    private fun overlappingTokens(mergedItems: List<ConversationEntity>, requestedAtNanos: Long): List<String> =
+        mergedItems
+            .filter { conversationListUpdater.overlapsServerWrite(it.internalId, requestedAtNanos) }
+            .map { it.token }
+
+    /**
+     * Partitions the left conversation ids into the ones whose deletion waits for the next full
+     * sync (a room written while the request was in flight may exist after all, and a deletion
+     * cannot be undone by fetching the room again) and the deletable rest: a conversation that
+     * holds state from a later request is not one this response can delete.
+     */
+    private fun splitLeftConversationIds(
+        leftConversationIds: List<String>,
+        requestedAtNanos: Long
+    ): Pair<List<String>, List<String>> {
+        val (keptLeft, deletableCandidates) =
+            leftConversationIds.partition { conversationListUpdater.overlapsServerWrite(it, requestedAtNanos) }
+        return keptLeft to deletableCandidates.filterNot { conversationListUpdater.hasNewerWrite(it, requestedAtNanos) }
+    }
+
+    /**
+     * After the sync is remembered as a recent full one: the rooms whose answers overlapped
+     * another server write are fetched again, and a deferred deletion asks for a full sync.
+     */
+    private fun refetchOverlappingRooms(user: User, keptLeftRoom: Boolean, overlappingRoomTokens: List<String>) {
+        if (keptLeftRoom || overlappingRoomTokens.size > MAX_ROOM_REFETCHES_PER_SYNC) {
+            requireFullSync(user.id!!)
+        }
+        if (overlappingRoomTokens.size <= MAX_ROOM_REFETCHES_PER_SYNC) {
+            overlappingRoomTokens.forEach { refetchRoom(user, it) }
+        }
     }
 
     override fun requireFullSync(accountId: Long) {
@@ -545,6 +663,8 @@ class OfflineFirstConversationsRepository @Inject constructor(
         private const val CHAT_API_VERSION = 1
         private const val MAX_ROOMS_TO_CATCH_UP = 20
         private const val MAX_CONCURRENT_CATCH_UPS = 3
+        private const val MAX_ROOM_REFETCH_ATTEMPTS = 3
+        private const val MAX_ROOM_REFETCHES_PER_SYNC = 10
         private const val NETWORK_FETCH_RETRIES = 3
         private const val NETWORK_FETCH_RETRY_INITIAL_DELAY_MS = 1000L
         private const val NETWORK_FETCH_RETRY_MAX_DELAY_MS = 8000L
